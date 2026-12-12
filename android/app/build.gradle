@@ -35,9 +35,8 @@ android {
     }
 
     /**
-     * 两个版本：
-     *   local = 自己填 API Key，直连 DeepSeek，不需要服务器
-     *   cloud = 走服务器代理（地址烤进包里，取自 1.7 云版 apk，包名 com.whale.aitavern.cloud）
+     * 只有一个版本：自己填 API Key，直连 DeepSeek，不需要服务器。
+     * 云版 flavor 已在 1.28 移除；需要走代理的话，在「设置 → 高级」里自己填服务器地址。
      */
     flavorDimensions "mode"
     productFlavors {
@@ -51,25 +50,8 @@ android {
             // 本地版允许明文 HTTP：用户常把自己搭的 http://192.168.x.x:8080 填进来
             manifestPlaceholders = [cleartext: "true"]
         }
-        cloud {
-            dimension "mode"
-            // 来源：云版 apk 的 AndroidManifest.xml 包名 com.whale.aitavern.cloud
-            applicationIdSuffix ".cloud"
-            // 来源：云版 apk 的 resources.arsc 字符串 "Let Me Go 云版"
-            resValue "string", "app_name", "Let Me Go 云版"
-            // 来源：云版 apk 的 classes.dex（BuildConfig.MODE），对应 assets/www/js/remote.js 里 isCloud()
-            buildConfigField "String", "MODE", '"cloud"'
-            // 云版要连自己的服务端；仓库里不带真实地址，构建时用 -Pserver= 或
-            // gradle.properties 里的 LMG_SERVER 传进来，避免把内网穿透域名写进源码。
-            // 不传就留空，运行时退回 remote.js 里的空默认值（填地址才能用）。
-            buildConfigField "String", "DEFAULT_SERVER", '"' + (project.findProperty('LMG_SERVER') ?: '') + '"'
-            // apk 未提供明文布尔值（编译进字节码）。这里按「有烤好的服务器地址 = 云版」来锁定：
-            // 地址锁死，用户改不了。没有地址时保持 false，否则页面会被强制写成空地址。
-            buildConfigField "boolean", "LOCK_SERVER", (project.findProperty('LMG_SERVER') ? 'true' : 'false')
-            // 云版只走自己的 https 服务端，不开明文
-            manifestPlaceholders = [cleartext: "false"]
-        }
     }
+
 
     // 前端产物先拷到 webassets/www，再打进 assets
     sourceSets {

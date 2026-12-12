@@ -55,16 +55,10 @@ cd android
 
 Windows 用 `gradlew.bat`。
 
-### 云版（可选）
+### 只有一个版本
 
-云版把服务器地址编译进包，不写在源码里：
-
-```bash
-./gradlew assembleCloudRelease -PLMG_SERVER=https://你的服务器
-```
-
-不传 `-PLMG_SERVER` 也能构建，只是云版会锁死不可用（避免误发一个连不上服务器的包）。
-云版**服务端不在本仓库**，接口约定是 `POST /api/chat`（SSE 转发上游）+ 设备白名单，服务端代码未开源。
+1.28 起云版已移除，仓库里只有本地版（`assembleLocalRelease`）。
+要走代理的话，在 App 的「设置 → 高级」里自己填服务器地址，源码里不写死任何服务器。
 
 ### 换机器要改的两个地方
 
