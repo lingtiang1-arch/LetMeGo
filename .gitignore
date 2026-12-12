@@ -1,0 +1,39 @@
+# ---- 构建产物 ----
+build/
+.gradle/
+android/build/
+android/app/build/
+android/webassets/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# ---- 本地环境配置（含绝对路径，因人而异）----
+local.properties
+android/local.properties
+
+# ---- 签名密钥：绝对不要提交 ----
+*.keystore
+*.jks
+keystore/
+!gradle/wrapper/gradle-wrapper.jar
+
+# ---- 依赖 ----
+node_modules/
+
+# ---- 编辑器 / 系统 ----
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- 运行期数据（如果本地跑过服务端）----
+server/
+logs/
+*.log
+*.bak
+_backup*/
+publish/

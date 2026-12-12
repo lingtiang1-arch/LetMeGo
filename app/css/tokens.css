@@ -1,0 +1,282 @@
+/* ============================================================
+   Let Me Go · Endfield 风格 token 层（家族 1：框架层）
+   数值参考 endfield-ui-skill 的 tokens.json / tokens.md（其规则与 token
+   声明可自由使用）；本文件为本项目重写，未拷贝 endfield.css。
+
+   变体卡（全项目只在这里定一次，组件层不许各写各的颜色）：
+     变体：standard（yellow / neutral / standard / contours / standard / full）
+     强调色  #FFFA00  —— 只做填充，三种含义：当前位置、可点、要看一眼
+     纸色    #F4F4F2（浅）/ #191919（深）
+     主视觉  首页大字标 + 三个真实计数（角色 / 对话 / 消息）
+     页面类型 首页展示，聊天与设置阅读
+     主题    首次启动跟随系统；用户选过就记住
+
+   - 默认深色（:root），浅色用 html[data-theme="light"]
+   - 本文件在 style.css 之后加载：同名旧变量在这里改为指向 --ef-* 的别名，
+     后续按家族逐个组件改成直接使用 --ef-*
+   - 黄色 --ef-signal 只做填充；“标出当前位置的线”一律用 --ef-trace
+     （深色=黄，浅色=墨）。浅色主题里不允许黄线、黄字
+   - 红色 --ef-danger 只给删除；三色条的品红是 --ef-magenta，不是它
+   ============================================================ */
+
+/* ---- 字体：Saira 可变字体（字宽 50–125%，字重 100–900），SIL OFL 1.1，
+   许可见 fonts/Saira-OFL.txt。只打包拉丁子集；中文走系统黑体（B1）。
+   与 @fontsource 原版相比去掉了 U+2000-206F（通用标点）：
+   中文正文里的 “ ” … —— 交给中文字体，避免混排字形不一致。 ---- */
+@font-face{
+  font-family:"Saira";
+  font-style:normal;
+  font-display:swap;
+  font-weight:100 900;
+  font-stretch:50% 125%;
+  src:url("../fonts/saira-latin-wdth.woff2") format("woff2-variations"),
+      url("../fonts/saira-latin-wdth.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,
+                U+0304,U+0308,U+0329,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,
+                U+FEFF,U+FFFD;
+}
+
+:root{
+  color-scheme:dark;
+
+  /* ---- 颜色：深色（默认）---- */
+  --ef-paper:#191919;            /* 页面底 */
+  --ef-panel:#222222;            /* 面板、输入框、弹层 */
+  --ef-ink:#EDEDED;              /* 正文与有意义的线，纸上 15.0:1 */
+  --ef-ink-2:#A3A3A3;            /* 次要文字、字段标签，纸上 7.0:1 */
+  --ef-rule:#353535;             /* 1px 分隔线 */
+  --ef-chip:#2E2E2E;             /* 安静填充：待机按钮、标签块、轨道 */
+  --ef-signal:#FFFA00;           /* 唯一强调色：当前 / 可操作 / 提醒，只做填充 */
+  --ef-signal-pressed:#D9D400;
+  --ef-on-signal:#161616;        /* 黄底上的字，16.3:1 */
+  --ef-trace:#FFFA00;            /* 标出当前位置的线：深色里是黄 */
+  --ef-tag-bg:#3A3A3A;
+  --ef-tag-fg:#EDEDED;
+  --ef-danger:#FF8A7A;           /* 只用于删除 */
+  --ef-on-danger:#161616;
+  /* 三色条的两侧（中间一格跟强调色走）。品红不是删除红，别混用 */
+  --ef-magenta:#FF4D8D;
+  --ef-mint:#7FE0C2;
+  --ef-scrim:#000000A0;
+  --ef-toast-bg:#161616;         /* 两套主题相同 */
+  --ef-toast-fg:#EDEDED;
+  --ef-mark:rgba(255,250,0,.22); /* 荧光笔：选中文字、搜索命中 */
+
+  /* ---- 字体 ---- */
+  /* 界面：Saira（OFL，仅打包拉丁子集）+ 系统中文黑体（B1） */
+  --ef-font-ui:"Saira","Noto Sans CJK SC","PingFang SC","HarmonyOS Sans SC",
+               "MiSans","Microsoft YaHei",system-ui,sans-serif;
+  /* 阅读：系统中文黑体，常规字重 */
+  --ef-font-text:"Noto Sans CJK SC","PingFang SC","HarmonyOS Sans SC",
+                 "MiSans","Microsoft YaHei",system-ui,sans-serif;
+  --ef-font-mono:ui-monospace,"SFMono-Regular","Roboto Mono",Menlo,Consolas,monospace;
+  --ef-wide:112%;                /* 字段：编号、日期、计数 */
+  --ef-wider:125%;               /* 眉标、大写英文小标签 */
+  --ef-track:.14em;              /* 英文眉标字距；中文不加 */
+  --ef-w-body:400;
+  --ef-w-label:600;
+  --ef-w-button:700;
+  --ef-w-heading:700;
+
+  /* 字号（App 档：标题整体小一档，比例不变） */
+  --ef-t-h1:34px;
+  --ef-t-title:27px;
+  --ef-t-h2:20px;
+  --ef-t-body:16px;              --ef-lh-body:1.75;
+  --ef-t-ui:15px;                --ef-lh-ui:1.6;
+  --ef-t-field:13px;             --ef-lh-field:1.5;
+  --ef-t-eyebrow:11px;
+
+  /* ---- 间距 ---- */
+  --ef-pad:16px;                 /* 手机页边距 */
+  --ef-gap:20px;
+  --ef-row-pad:12px;
+  --ef-touch:48px;               /* Android 最小点击区 */
+
+  /* ---- 形状 ---- */
+  --ef-radius:0;                 /* 圆角一律为 0，聊天气泡也不例外 */
+  --ef-bubble-radius:0;          /* 旧名保留，值已归零 */
+  --ef-cut:7px;                  /* 标签、选中项：右下切角 */
+  --ef-cut-btn:8px;              /* 按钮 */
+  --ef-cut-panel:26px;           /* 底部面板：左上切角 */
+  --ef-cut-frame:14px;           /* 展示页画框 */
+  --ef-hairline:1px;
+  --ef-trace-bar:3px;            /* 竖条、三色条粗细 */
+  --ef-focus-w:2px;              /* 键盘 / 无障碍焦点环 */
+
+  /* ---- 动效 ---- */
+  --ef-snap:cubic-bezier(.16,1,.3,1);   /* 出现、到位后稳住 */
+  --ef-mech:cubic-bezier(.7,0,.2,1);    /* 慢起硬停：擦入、面板、所有退出 */
+  --ef-ease:cubic-bezier(.2,.7,.1,1);   /* 颜色变化等普通过渡 */
+  --ef-d-press:100ms;
+  --ef-d-row:200ms;
+  --ef-d-wipe:280ms;
+  --ef-d-dialog-in:280ms;
+  --ef-d-dialog-out:180ms;
+  --ef-d-sheet-in:360ms;
+  --ef-d-sheet-out:240ms;
+  --ef-d-scrim-in:200ms;
+  --ef-d-scrim-out:160ms;
+  --ef-d-toast-in:280ms;
+  --ef-d-toast-out:160ms;
+  --ef-stagger-row:38ms;
+  --ef-stagger-seg:45ms;
+  --ef-stagger-block:100ms;
+
+  /* ============================================================
+     旧变量 → 新 token 别名（style.css 仍在用这些名字）
+     ============================================================ */
+  /* A1：官方蓝 --official 已移除（代码里没有任何引用） */
+  --seed:var(--ef-signal);
+  --seed-pressed:var(--ef-signal-pressed);
+  --seed-container:var(--ef-chip);
+  --on-container:var(--ef-ink);
+
+  --backdrop-top:var(--ef-paper);
+  --backdrop-bottom:var(--ef-paper);
+  --glow-a:transparent;
+  --glow-b:transparent;
+
+  --surface:var(--ef-panel);
+  --on-surface:var(--ef-ink);
+  --on-surface-variant:var(--ef-ink-2);
+  --text-tertiary:var(--ef-ink-2);
+
+  --outline:var(--ef-ink-2);
+  --outline-variant:var(--ef-rule);
+  --hairline:var(--ef-rule);
+
+  --card-fill:var(--ef-panel);
+  --chrome-fill:var(--ef-panel);
+  --sheet-fill:var(--ef-panel);
+  --user-bubble:var(--ef-chip);
+  --on-user-bubble:var(--ef-ink);
+
+  --bubble-radius:var(--ef-bubble-radius);
+  --card-radius:var(--ef-radius);
+  --composer-radius:var(--ef-radius);    /* C1：输入框直角 */
+  --bubble-pad-h:14px;
+  --bubble-pad-v:10px;
+  --border-width:var(--ef-hairline);
+
+  --reading-line-height:var(--ef-lh-body);
+
+  --shadow-1:none;
+  --shadow-2:none;
+  --shadow-3:none;
+
+  --dur-fast:var(--ef-d-press);
+  --dur-std:var(--ef-d-row);
+  --dur-enter:var(--ef-d-wipe);
+  --ease:var(--ef-snap);
+  --press-scale:1;               /* 不缩放；按下改为颜色擦入（组件家族里做） */
+
+  /* 切页时长与 ui.js 第 76–77 行的常量 150 / 250 绑定，只换曲线 */
+  --dur-page-in:250ms;
+  --dur-page-out:150ms;
+  --ease-page-out:var(--ef-mech);
+  --page-shift:8px;
+
+  /* 背景：去掉渐变和光晕，纯纸色 */
+  --app-bg:var(--ef-paper);
+}
+
+/* ---- 颜色：浅色（不是深色反相，是另一套） ---- */
+html[data-theme="light"]{
+  color-scheme:light;
+  --ef-paper:#F4F4F2;
+  --ef-panel:#FFFFFF;
+  --ef-ink:#161616;              /* 纸上 16.4:1 */
+  --ef-ink-2:#5C5C5C;            /* 纸上 6.1:1 */
+  --ef-rule:#D9D9D6;
+  --ef-chip:#E4E4E0;
+  --ef-signal:#FFFA00;           /* 白底上 1.1:1：只能做填充，上面写墨字 */
+  --ef-signal-pressed:#D9D400;
+  --ef-on-signal:#161616;
+  --ef-trace:#161616;            /* 浅色里“当前位置的线”是墨色 */
+  --ef-tag-bg:#161616;
+  --ef-tag-fg:#FFFFFF;
+  --ef-danger:#B3261E;           /* 白底 6.5:1 */
+  --ef-on-danger:#FFFFFF;
+  --ef-magenta:#C2005A;          /* 白底上仍看得见的品红 */
+  --ef-mint:#0F8A6B;
+  --ef-scrim:#16161680;
+  --ef-mark:rgba(255,250,0,.55);
+}
+
+/* ============================================================
+   全局排版
+   - 界面：Saira + 系统中文，数字等宽（编号、计数、时间对齐）
+   - 阅读区（气泡、输入、长文本）：系统中文正文字体，常规字重，行高 1.75
+   ============================================================ */
+body{
+  font-family:var(--ef-font-ui);
+  font-size:var(--ef-t-ui);
+  line-height:var(--ef-lh-ui);
+  font-weight:var(--ef-w-body);
+  font-variant-numeric:tabular-nums;
+  color:var(--ef-ink);
+  background:var(--app-bg);
+}
+.msg .bubble,
+#input,
+label textarea,
+.mem-item .t,
+.confirm-preview{
+  font-family:var(--ef-font-text);
+  font-variant-numeric:normal;
+}
+.msg .bubble{
+  font-size:var(--ef-t-body);
+  line-height:var(--ef-lh-body);
+}
+#input{font-size:var(--ef-t-body)}
+code,pre,kbd,samp{font-family:var(--ef-font-mono)}
+::selection{background:var(--ef-mark);color:inherit}
+
+/* 焦点：键盘和外接设备上必须看得见。
+   用 trace 色（浅色主题里是墨，深色主题里是黄），不改变布局。 */
+:focus-visible{
+  outline:var(--ef-focus-w) solid var(--ef-trace);
+  outline-offset:2px;
+}
+/* 切角块上的焦点环会被 clip-path 裁掉，改画在内侧 */
+.ef-cut:focus-visible,.ef-cut-btn:focus-visible,
+.item:focus-visible,.tab:focus-visible,.seg > button:focus-visible{
+  outline-offset:-3px;
+}
+
+/* 眉标：宽体大写英文小标签，// 前缀；放在中文粗标题上方 */
+.ef-eyebrow{
+  display:block;
+  font-family:var(--ef-font-ui);
+  font-size:var(--ef-t-eyebrow);
+  line-height:1.4;
+  font-weight:var(--ef-w-label);
+  font-stretch:var(--ef-wider);
+  letter-spacing:var(--ef-track);
+  text-transform:uppercase;
+  color:var(--ef-ink-2);
+}
+.ef-eyebrow::before{content:"// "}
+
+/* 字段：编号、日期、计数（No.024 / 2026.12.07） */
+.ef-field{
+  font-family:var(--ef-font-ui);
+  font-size:var(--ef-t-field);
+  line-height:var(--ef-lh-field);
+  font-stretch:var(--ef-wide);
+  font-variant-numeric:tabular-nums;
+}
+
+/* 系统关闭动效：全部即时完成（切页由 ui.js 自己判断 reduceMotion） */
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{
+    animation-duration:.01ms !important;
+    animation-delay:0s !important;
+    animation-iteration-count:1 !important;
+    transition-duration:.01ms !important;
+    transition-delay:0s !important;
+    scroll-behavior:auto !important;
+  }
+}

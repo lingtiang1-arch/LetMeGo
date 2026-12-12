@@ -1,0 +1,104 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 前端源码在仓库根的 app/ 目录（相对 android/app 是 ../../app）
+def webAppDir = rootProject.file('../app')
+
+android {
+    namespace 'com.whale.aitavern'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.whale.aitavern"
+        minSdk 24
+        targetSdk 35
+        versionCode 7
+        versionName "1.7"
+    }
+
+    /**
+     * 只有本地版：自己填 API Key，直连 DeepSeek，不需要任何服务器。
+     */
+    flavorDimensions "mode"
+    productFlavors {
+        local {
+            dimension "mode"
+            applicationIdSuffix ".local"
+            resValue "string", "app_name", "Let Me Go"
+            buildConfigField "String", "MODE", '"local"'
+            buildConfigField "String", "DEFAULT_SERVER", '""'
+            buildConfigField "boolean", "LOCK_SERVER", 'false'
+        }
+    }
+
+    // 前端产物先拷到 webassets/www，再打进 assets
+    sourceSets {
+        main {
+            assets.srcDirs = [rootProject.file('webassets')]
+        }
+    }
+
+    /**
+     * 签名：密钥不进仓库。
+     *
+     * 自行打包时二选一：
+     *   1) 把 keystore 放到 android/keystore/release.keystore，再设环境变量
+     *        KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD
+     *   2) 打包时传参 -PstorePassword=... -PkeyAlias=... -PkeyPassword=...
+     *
+     * 都没配 → 用 debug 签名，生成的包能装能用，但不能用于更新已发布版本。
+     */
+    def ksFile = rootProject.file('keystore/release.keystore')
+    def ksPass = System.getenv('KEYSTORE_PASSWORD') ?: (project.findProperty('storePassword') ?: '')
+    def kAlias = System.getenv('KEY_ALIAS') ?: (project.findProperty('keyAlias') ?: 'release')
+    def kPass = System.getenv('KEY_PASSWORD') ?: ksPass
+    def hasKeystore = ksFile.exists() && ksPass
+
+    signingConfigs {
+        if (hasKeystore) {
+            release {
+                storeFile ksFile
+                storePassword ksPass
+                keyAlias kAlias
+                keyPassword kPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig hasKeystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    packagingOptions {
+        resources.excludes += ['META-INF/*']
+    }
+}
+
+/**
+ * 把 ../app 拷到 android/webassets/www 再打包。
+ * 直接指向上层目录会让 Gradle 误判任务依赖，拷一份最稳。
+ */
+tasks.register('syncWeb', Sync) {
+    from webAppDir
+    into rootProject.file('webassets/www')
+}
+
+tasks.named('preBuild').configure {
+    dependsOn 'syncWeb'
+}
+
+dependencies {
+}

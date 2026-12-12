@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 名字由 build.gradle 的 productFlavors 注入（local / cloud 不同） -->
+</resources>

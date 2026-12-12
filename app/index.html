@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#F4F4F2">
+<title>Let Me Go │ AI 角色聊天</title>
+<script>
+/* 主题：浅色是主、深色是第二套完整主题。
+   没选过就跟随系统；用户选过就记住。
+   在 CSS 之前同步执行，先写好 data-theme，避免启动时闪一下。
+   window.EFTheme.get() / set('light'|'dark') / toggle() 供设置页调用。 */
+(function () {
+  var KEY = 'ef-theme';
+  var root = document.documentElement;
+  function apply(t) {
+    if (t === 'light') root.setAttribute('data-theme', 'light');
+    else root.removeAttribute('data-theme');
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.setAttribute('content', t === 'light' ? '#F4F4F2' : '#191919');
+  }
+  var saved = null;
+  try { saved = localStorage.getItem(KEY); } catch (e) {}
+  if (saved !== 'light' && saved !== 'dark') {
+    saved = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+      ? 'dark' : 'light';
+  }
+  apply(saved);
+  window.EFTheme = {
+    get: function () { return root.getAttribute('data-theme') === 'light' ? 'light' : 'dark'; },
+    set: function (t) {
+      t = t === 'light' ? 'light' : 'dark';
+      try { localStorage.setItem(KEY, t); } catch (e) {}
+      apply(t);
+    },
+    toggle: function () { this.set(this.get() === 'light' ? 'dark' : 'light'); }
+  };
+})();
+</script>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/tokens.css">
+</head>
+<body>
+
+<!-- ============ 顶栏：无填充，左对齐「眉标 + 中文标题」，底部 1px 细线 ============ -->
+<header id="topbar">
+  <button class="icon-btn ef-cut-btn" id="btnBack" hidden aria-label="返回">‹</button>
+  <div class="top-id">
+    <span class="ef-eyebrow" id="topEyebrow">TERMINAL</span>
+    <div id="topTitle">Let Me Go</div>
+  </div>
+  <button class="icon-btn" id="btnMenu" aria-label="菜单">☰</button>
+</header>
+
+<!-- ============ 页面容器（切换动画的锚点） ============ -->
+<div class="screens">
+
+<!-- ============ 首页 ============ -->
+<main id="screen-home" class="screen active">
+  <!-- 等高线：代码绘制的原创装饰，两角各一小片，开放曲线（不闭合），9% 墨色 -->
+  <svg class="ef-contours ef-contours-a" aria-hidden="true" viewBox="0 0 240 240" preserveAspectRatio="xMaxYMin meet">
+    <g fill="none" stroke="currentColor" stroke-width="1">
+      <path d="M240 18c-25 3-43 14-54 30s-16 35-13 54"/>
+      <path d="M240 40c-22 3-37 12-47 26s-13 30-11 46"/>
+      <path d="M240 62c-18 3-31 10-39 22s-11 25-9 38"/>
+      <path d="M240 84c-15 2-26 9-33 18s-9 20-7 31"/>
+      <path d="M240 106c-12 2-21 7-27 15s-7 17-6 25"/>
+    </g>
+  </svg>
+  <svg class="ef-contours ef-contours-b" aria-hidden="true" viewBox="0 0 240 240" preserveAspectRatio="xMinYMax meet">
+    <g fill="none" stroke="currentColor" stroke-width="1">
+      <path d="M0 222c25-3 43-14 54-30s16-35 13-54"/>
+      <path d="M0 200c22-3 37-12 47-26s13-30 11-46"/>
+      <path d="M0 178c18-3 31-10 39-22s11-25 9-38"/>
+    </g>
+  </svg>
+  <div class="ef-tri" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="page-head">
+    <span class="ef-eyebrow" id="homeEyebrow">ARCHIVE</span>
+    <h1 class="ef-wordmark">
+      <span class="solid">Let Me Go</span>
+      <span class="hollow" aria-hidden="true">Tavern</span>
+    </h1>
+    <div class="page-title">酒馆</div>
+    <span class="ef-field page-meta" id="homeMeta"></span>
+    <div class="hero-band" aria-hidden="true"></div>
+  </div>
+  <!-- 看板：三个真实计数，需要处理的那格垫黄 -->
+  <div class="board" id="homeBoard">
+    <div class="cell" id="bdCellChars"><span class="n" id="bdChars">00</span><span class="k">角色</span></div>
+    <div class="cell"><span class="n" id="bdChats">00</span><span class="k">对话</span></div>
+    <div class="cell"><span class="n" id="bdMsgs">00</span><span class="k">消息</span></div>
+  </div>
+  <div class="tabs" role="tablist">
+    <button class="tab active" data-tab="chars" role="tab" aria-selected="true"><span class="tab-en">SHELF</span><span class="tab-zh">书架</span></button>
+    <button class="tab" data-tab="chats" role="tab" aria-selected="false"><span class="tab-en">LOGS</span><span class="tab-zh">对话</span></button>
+  </div>
+  <div class="tab-note ef-field" id="tabNote">按角色看 │ 显示设定</div>
+
+  <!-- 公告条（本地版不显示，保留容器以备后用） -->
+  <div id="announceBar" class="announce" hidden>
+    <span class="ef-eyebrow">NOTICE</span>
+    <span id="announceText"></span>
+  </div>
+  <div id="charList" class="list"></div>
+  <div id="chatList" class="list" hidden></div>
+  <div class="empty" id="homeEmpty" hidden>
+    <div class="empty-box">
+      <div class="empty-in">
+        <span class="ef-eyebrow">NO RECORD</span>
+        <div class="empty-title">还没有角色</div>
+        <div class="empty-desc">点右下角 ＋ 新建一个<br>或从菜单导入角色卡</div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- ============ 聊天页 ============ -->
+<main id="screen-chat" class="screen">
+  <div id="chatHead" class="chat-head">
+    <img class="av" id="chatAvatar" alt="">
+    <div class="chat-id">
+      <div class="who" id="chatWho">角色</div>
+      <div class="st ef-field"><span class="dot"></span><span id="chatSt">在线</span></div>
+    </div>
+    <button class="chat-more" id="btnChatMore" aria-label="更多操作">⋯</button>
+  </div>
+  <div id="msgList" class="msgs"></div>
+  <!-- 打字指示：分段进度块（不用圆点 / 转圈） -->
+  <div id="typing" class="typing" hidden aria-label="正在输入"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+  <div id="composer">
+    <button class="icon-mini" id="btnRegen" title="重新生成" aria-label="重新生成">↻</button>
+    <textarea id="input" rows="1" placeholder="说点什么…"></textarea>
+    <button class="send-btn" id="btnSend" aria-label="发送">↑</button>
+  </div>
+</main>
+
+<!-- ============ 角色编辑页 ============ -->
+<main id="screen-char" class="screen">
+  <div class="scroll">
+    <div class="cover-wrap">
+      <img id="charAvatar" class="cover" alt="">
+      <div class="cover-actions">
+        <button class="btn-s" id="btnPickAvatar">换头像</button>
+        <button class="btn-s" id="btnImportCard">导入卡</button>
+      </div>
+      <input type="file" id="fileAvatar" accept="image/*" hidden>
+      <input type="file" id="fileCard" accept="image/png,image/*,application/json,.json" hidden>
+    </div>
+    <label>名字<input id="fName" placeholder="角色名"></label>
+    <label>角色设定<textarea id="fDesc" rows="6" placeholder="她是谁？性格、外貌、身份、说话方式…"></textarea></label>
+    <label>开场白<textarea id="fFirst" rows="3" placeholder="角色说的第一句话"></textarea></label>
+    <label>示例对话<textarea id="fExample" rows="3" placeholder="可选，帮助 AI 学会语气"></textarea></label>
+    <div class="row">
+      <button class="btn-p" id="btnSaveChar">保存</button>
+      <button class="btn-d" id="btnDelChar">删除</button>
+    </div>
+  </div>
+</main>
+
+<!-- ============ 设置页 ============ -->
+<main id="screen-set" class="screen">
+  <div class="scroll">
+    <h3 id="aiHead"><span class="ef-eyebrow">LINK</span>AI 连接</h3>
+    <div id="keyField">
+      <label>API Key<input id="sKey" type="password" placeholder="sk-…" autocomplete="off"></label>
+      <div class="hint">
+        <a href="https://platform.deepseek.com/api_keys" target="_blank">申请 API Key</a>
+        —— 填完这一个就能用了
+      </div>
+    </div>
+    <details id="advField" class="adv">
+      <summary>高级（一般不用动）</summary>
+      <label>接口地址<input id="sBase" placeholder="https://api.deepseek.com（留空用这个）"></label>
+      <label>模型<input id="sModel" placeholder="deepseek-flash（留空用这个）"></label>
+      <div class="hint">只存在本机，不上传。</div>
+    </details>
+
+    <h3><span class="ef-eyebrow">PROFILE</span>我</h3>
+    <label>我的名字<input id="sUserName" placeholder="AI 怎么称呼你"></label>
+    <label>我的设定<textarea id="sUserPersona" rows="3" placeholder="可选，告诉 AI 你是谁"></textarea></label>
+
+    <h3><span class="ef-eyebrow">MEMORY</span>长期记忆</h3>
+    <label class="switch-row">
+      <span>自动记忆</span>
+      <input type="checkbox" id="sMemOn" class="sw">
+    </label>
+    <div class="hint">聊久了自动记住要点。</div>
+    <label>每多少条消息总结一次<input id="sMemEvery" type="number" min="10" max="200" value="30"></label>
+    <button class="btn-s" id="btnViewMem">记忆库</button>
+
+    <h3><span class="ef-eyebrow">DISPLAY</span>显示</h3>
+    <div class="seg-label">主题</div>
+    <div class="seg" id="themeSeg" role="radiogroup" aria-label="主题">
+      <button type="button" role="radio" data-theme-opt="dark"><span class="seg-en">DARK</span>深色</button>
+      <button type="button" role="radio" data-theme-opt="light"><span class="seg-en">LIGHT</span>浅色</button>
+    </div>
+    <div class="hint">立即生效，下次启动沿用。</div>
+    <div class="hint" id="fpsInfo">读取中…</div>
+    <button class="btn-s" id="btnHighRefresh">开启高刷</button>
+
+    <h3><span class="ef-eyebrow">GENERATION</span>生成</h3>
+    <label>温度 <span id="tempLabel" class="ef-field" style="color:var(--ef-ink);font-weight:600">1.1</span>
+      <input id="sTemp" type="range" min="0" max="2" step="0.1" value="1.1">
+    </label>
+    <label>最大回复长度<input id="sMaxTok" type="number" min="64" max="8000" value="1000"></label>
+    <button class="btn-s" id="btnTest">测试连接</button>
+    <div id="testResult" class="hint"></div>
+    <div class="row"><button class="btn-p" id="btnSaveSet">保存</button></div>
+
+    <h3><span class="ef-eyebrow">ABOUT</span>关于</h3>
+    <button class="btn-s" id="btnCheckUpdate">检查更新</button>
+    <div class="version ef-field" id="versionLine">Let Me Go</div>
+  </div>
+</main>
+
+<!-- ============ 记忆库页 ============ -->
+<main id="screen-mem" class="screen">
+  <div class="scroll">
+    <div id="memList"></div>
+    <div class="row"><button class="btn-s" id="btnAddMem">新建</button></div>
+  </div>
+</main>
+
+</div><!-- /.screens -->
+
+<button id="fab" aria-label="新建">＋</button>
+
+<!-- 弹层：左上切角面板 + 斜线纹顶带 + 抓手 -->
+<div id="sheet" class="sheet-backdrop" hidden>
+  <div class="sheet">
+    <div class="sheet-band" aria-hidden="true"></div>
+    <div id="sheetBody"></div>
+    <button class="btn-cancel" id="sheetCancel">取消</button>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="js/store.js"></script>
+<script src="js/net.js"></script>
+<script src="js/cards.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  允许明文 HTTP：
+  用户可能把接口地址指向自己搭的服务器（http://192.168.x.x:8080）或本地转发，
+  这在酒馆类客户端里是常见用法。HTTPS 请求不受影响。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

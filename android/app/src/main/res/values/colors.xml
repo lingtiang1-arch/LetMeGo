@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0D1117</color>
+    <color name="acc">#4F9CF9</color>
+    <!-- 图标自适应背景：取自源图头发主色 #8B87F5 的浅化版 -->
+    <color name="ic_bg">#EDEBFF</color>
+</resources>
