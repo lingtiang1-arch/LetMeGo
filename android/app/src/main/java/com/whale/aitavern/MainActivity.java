@@ -15,7 +15,9 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.view.KeyEvent;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -23,6 +25,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 public class MainActivity extends Activity {
@@ -92,14 +95,27 @@ public class MainActivity extends Activity {
                 o.put("model", Build.MODEL);
                 return o.toString();
             } catch (Throwable t) {
-                return "{\"error\":\"" + t.getMessage() + "\"}";
+                // 手拼 JSON 遇到引号/换行就坏掉，统一用 JSONObject
+                try {
+                    return new org.json.JSONObject()
+                            .put("error", String.valueOf(t.getMessage()))
+                            .toString();
+                } catch (Exception ignored) {
+                    return "{\"error\":\"unknown\"}";
+                }
             }
         }
 
         /** 再次尝试申请高刷（用户从设置页点按钮触发） */
         @JavascriptInterface
         public String applyHighRefresh() {
-            requestedFps = RefreshRateHelper.requestHighest(MainActivity.this);
+            // 这个方法从 WebView 的 JS 线程进来，改 WindowManager.LayoutParams 必须在主线程：
+            // 之前直接调，异常被吞掉，按钮看起来永远无效。
+            runOnUiThread(() -> {
+                try {
+                    requestedFps = RefreshRateHelper.requestHighest(MainActivity.this);
+                } catch (Throwable ignored) {}
+            });
             return refreshInfo();
         }
 
@@ -137,23 +153,47 @@ public class MainActivity extends Activity {
         }
 
         web = new WebView(this);
-        setContentView(web);
+        // 用一层 FrameLayout 包住 WebView：Android 15 的 edge-to-edge 内边距要加在容器上，
+        // 直接给 WebView 设 padding 会被它自己的 inset 处理覆盖掉。
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF0D1117);
+        root.addView(web, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(root);
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
-        s.setAllowFileAccess(true);
-        s.setAllowContentAccess(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setTextZoom(100);
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        // https 页面里不允许加载 http 子资源（原生桥不受影响，用户自己的 http 服务器照样能用）
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
         web.setBackgroundColor(0xFF0D1117);
         web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
+
+        // Android 15（targetSdk 35）起系统强制 edge-to-edge：窗口铺到状态栏/导航栏下面，
+        // WebView 内容会顶到系统栏上（顶栏文字被状态栏图标压住）。把系统栏高度让成内边距；
+        // 34 及以下系统仍是旧的「窗口自动避开系统栏」，加了反而会双重留白，所以只对 35+ 生效。
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                // 键盘弹出时也要让出高度：adjustResize 在 edge-to-edge 下不再自动缩窗口
+                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                int bottom = Math.max(bars.bottom, ime.bottom);
+                Log.i("LmgInsets", "top=" + bars.top + " bottom=" + bottom + " ime=" + ime.bottom);
+                v.setPadding(bars.left, bars.top, bars.right, bottom);
+                return insets;
+            });
+            root.requestApplyInsets();
+        }
 
         // 原生网络桥：绕过 CORS，并支持 SSE 流式回调
         web.addJavascriptInterface(new NativeHttp(web), "NativeHttp");
@@ -172,17 +212,22 @@ public class MainActivity extends Activity {
                 if (APP_HOST.equals(u.getHost())) {
                     return serveAsset(u.getPath());
                 }
-                return null;
+                // 页面是纯本地的一个 https 来源，不该再去拉任何外部子资源。
+                // 返回 403 而不是 null，避免请求真的发出去（也挡住 iframe 里的外部内容）。
+                return forbidden();
             }
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri u = request.getUrl();
                 if (APP_HOST.equals(u.getHost())) return false;
-                // 外部链接用系统浏览器打开
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, u));
-                } catch (Exception ignored) {}
+                // 外部链接只放行这三种 scheme，file:/javascript:/intent: 一律丢弃
+                String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+                if (scheme.equals("http") || scheme.equals("https") || scheme.equals("mailto")) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, u));
+                    } catch (Exception ignored) {}
+                }
                 return true;
             }
         });
@@ -228,6 +273,8 @@ public class MainActivity extends Activity {
     /** 从 assets/www 提供静态文件，给页面一个正常的 https 来源 */
     private WebResourceResponse serveAsset(String path) {
         if (path == null || path.equals("/")) path = "/index.html";
+        // 路径里出现 .. 直接 404，别让 /../ 把 assets 之外的路径拼进来
+        if (path.contains("..")) return notFound();
         String name = "www" + path;
         try {
             InputStream in = getAssets().open(name);
@@ -236,10 +283,20 @@ public class MainActivity extends Activity {
             h.put("Cache-Control", "no-cache");
             return new WebResourceResponse(mimeOf(name), "UTF-8", 200, "OK", h, in);
         } catch (IOException e) {
-            return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
-                    new HashMap<String, String>(),
-                    new ByteArrayInputStream("not found".getBytes()));
+            return notFound();
         }
+    }
+
+    private static WebResourceResponse notFound() {
+        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
+                new HashMap<String, String>(),
+                new ByteArrayInputStream("not found".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static WebResourceResponse forbidden() {
+        return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden",
+                new HashMap<String, String>(),
+                new ByteArrayInputStream("forbidden".getBytes(StandardCharsets.UTF_8)));
     }
 
     private static String mimeOf(String name) {
@@ -305,7 +362,10 @@ public class MainActivity extends Activity {
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
-            // 交给页面处理（关闭弹层 / 返回上一屏）
+            // 交给页面处理（关闭弹层 / 返回上一屏）。
+            // 页面要是没回话（JS 抛错、渲染进程卡住），800ms 后兜底退出，
+            // 否则会卡在一个按返回没反应的页面上。
+            final boolean[] answered = {false};
             web.evaluateJavascript(
                 "(function(){"
                 + "var s=document.getElementById('sheet');"
@@ -314,10 +374,10 @@ public class MainActivity extends Activity {
                 + "return 'exit';"
                 + "})()",
                 value -> {
-                    if (value != null && value.contains("exit")) {
-                        finish();
-                    }
+                    answered[0] = true;
+                    if ("\"exit\"".equals(value)) finish();
                 });
+            web.postDelayed(() -> { if (!answered[0]) finish(); }, 800);
             return true;
         }
         return super.onKeyDown(keyCode, event);

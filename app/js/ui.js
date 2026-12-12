@@ -122,7 +122,7 @@
         ? 'Let Me Go'
         : title;
       // 顶栏眉标：每页一个英文代号，放在中文标题上方
-      const EB = { home: 'TERMINAL', chat: 'COMM LINK', char: 'OPERATOR FILE', set: 'SYSTEM', mem: 'MEMORY BANK' };
+      const EB = { home: 'TERMINAL', chat: 'COMM LINK', char: 'OPERATOR FILE', set: 'SYSTEM', mem: 'MEMORY BANK', world: 'WORLD BOOK' };
       const teb = $('topEyebrow');
       if (teb) teb.textContent = EB[name] || 'TERMINAL';
       $('btnBack').hidden = (name === 'home');
@@ -167,13 +167,16 @@
         return d.getFullYear() + '.' + pad(d.getMonth() + 1) + '.' + pad(d.getDate());
       };
       const no = (i) => 'No.' + pad(i + 1, 3);
-      const msgCount = (ch) => ch ? ch.messages.filter(m => m.role !== 'sys').length : 0;
+      // messages 可能是坏的（导入的备份缺字段/不是数组），这里一律当空处理，
+      // 否则一行 TypeError 就能把整个首页画白
+      const msgsOf = (ch) => (ch && Array.isArray(ch.messages)) ? ch.messages : [];
+      const msgCount = (ch) => msgsOf(ch).filter(m => m && m.role !== 'sys').length;
 
       charList.innerHTML = chars.map((c, i) => {
         const ch = chats.find(x => x.charId === c.id);
         return `
-        <div class="item" data-char="${c.id}" style="--i:${Math.min(i, 12)}">
-          <img class="avatar" src="${c.avatar || placeholderAvatar(c.name)}" alt="">
+        <div class="item" data-char="${esc(c.id)}" style="--i:${Math.min(i, 12)}">
+          <img class="avatar" src="${esc(safeAvatar(c.avatar, c.name))}" alt="">
           <div class="meta">
             <div class="rec ef-field"><span class="no">${no(i)}</span><span>${fmtDate(c.created)}</span><span class="count">${pad(msgCount(ch))} MSG</span></div>
             <div class="name">${esc(c.name)}</div>
@@ -186,14 +189,14 @@
       chatList.innerHTML = chats.map((ch, i) => {
         const c = Store.getChar(ch.charId);
         if (!c) return '';
-        const last = ch.messages.filter(m => m.role !== 'sys').slice(-1)[0];
-        const preview = last ? (last.role === 'user' ? '我：' : '') + last.content : '（还没开始）';
+        const last = msgsOf(ch).filter(m => m && m.role !== 'sys').slice(-1)[0];
+        const preview = last ? (last.role === 'user' ? '我：' : '') + (last.content || '') : '（还没开始）';
         return `
-        <div class="item" data-chat="${ch.id}" style="--i:${Math.min(i, 12)}">
-          <img class="avatar" src="${c.avatar || placeholderAvatar(c.name)}" alt="">
+        <div class="item" data-chat="${esc(ch.id)}" style="--i:${Math.min(i, 12)}">
+          <img class="avatar" src="${esc(safeAvatar(c.avatar, c.name))}" alt="">
           <div class="meta">
             <div class="rec ef-field"><span class="no">${no(i)}</span><span>${fmtDate(ch.updated || (last && last.ts))}</span><span class="count">${pad(msgCount(ch))} MSG</span></div>
-            <div class="name">${esc(c.name)}</div>
+            <div class="name">${esc(ch.title || c.name)}${ch.parent ? '<span class="tag-branch">分支</span>' : ''}</div>
             <div class="sub">${esc(preview.replace(/\n/g, ' ').slice(0, 42))}</div>
           </div>
         </div>`;
@@ -231,6 +234,17 @@
       }
 
       $('homeEmpty').hidden = !(this.tab === 'chars' ? chars.length === 0 : chats.length === 0);
+      // 空状态文案跟着当前标签走：书架说「角色」，对话说「对话」
+      const emptyTitle = $('emptyTitle'), emptyDesc = $('emptyDesc');
+      if (emptyTitle && emptyDesc) {
+        if (this.tab === 'chars') {
+          emptyTitle.textContent = '还没有角色';
+          emptyDesc.innerHTML = '点右下角 ＋ 新建一个<br>或从菜单导入角色卡';
+        } else {
+          emptyTitle.textContent = '还没有对话';
+          emptyDesc.innerHTML = '新建或打开一个角色，<br>聊几句就会出现在这里';
+        }
+      }
       $('charList').hidden = this.tab !== 'chars';
       $('chatList').hidden = this.tab !== 'chats';
 
@@ -242,6 +256,9 @@
         const it = e.target.closest('[data-chat]');
         if (it) App.openChat(it.dataset.chat);
       };
+
+      // 备份提醒：有数据且超过 7 天没导出才出现，导出成功后自己收起来
+      if (window.App && App.refreshBackupHint) App.refreshBackupHint();
     },
 
     /* ---------------- 聊天页 ---------------- */
@@ -251,9 +268,10 @@
 
       // 顶部角色胶囊
       const av = $('chatAvatar');
-      if (av) av.src = char.avatar || placeholderAvatar(char.name);
+      if (av) av.src = safeAvatar(char.avatar, char.name);
+      // 顶胶囊显示会话标题（起过名就用自己的，否则用角色名）
       const who = $('chatWho');
-      if (who) who.textContent = char.name;
+      if (who) who.textContent = chat.title || char.name;
 
       const box = $('msgList');
       box.innerHTML = chat.messages.map((m, i) => msgHtml(m, i, char)).join('');
@@ -268,13 +286,50 @@
       this.scrollBottom(false);
     },
 
+    /**
+     * 流式思考：在最后一条 AI 气泡上方挂一个可折叠的推理块。
+     * 只有思考型模型才会调到这里；空文本直接忽略。
+     */
+    /** 预设下拉：选项来自 Store.settings.presets */
+    renderPresetOptions(currentId) {
+      const sel = $('sPresetPick');
+      if (!sel) return;
+      const list = Store.settings.presets || [];
+      const head = '<option value="">（不用预设）</option>';
+      sel.innerHTML = head + list.map((p) => {
+        const on = p.id === currentId ? ' selected' : '';
+        return `<option value="${esc(p.id)}"${on}>${esc(p.name)}</option>`;
+      }).join('');
+    },
+
+    updateLastReasoning(text) {
+      const list = document.getElementById('msgList');
+      if (!list) return;
+      const nodes = list.querySelectorAll('.msg.ai');
+      if (!nodes.length) return;
+      const msg = nodes[nodes.length - 1];
+      let box = msg.querySelector('details.think');
+      if (!box) {
+        box = document.createElement('details');
+        box.className = 'think';
+        const sum = document.createElement('summary');
+        sum.textContent = '思考过程';
+        const pre = document.createElement('pre');
+        box.appendChild(sum);
+        box.appendChild(pre);
+        msg.insertBefore(box, msg.querySelector('.bubble'));
+      }
+      box.querySelector('pre').textContent = text;
+    },
+
     updateLastBubble(text) {
       const box = $('msgList');
       const last = box.lastElementChild;
       if (!last) return;
       const b = last.querySelector('.bubble');
       if (b) {
-        b.textContent = text;
+        // display 正则必须在每帧更新时也跑：否则生成时是原文、生成完突然变，观感是闪烁
+        b.textContent = dispText(text, 'ai');
         // 流式输出期间每帧都在长高：必须瞬时跟随。
         // 用 smooth 会让每帧发起一次新的平滑动画，互相打断，
         // 在高刷屏上表现为"追不上"的抖动。这里直接贴底。
@@ -324,15 +379,31 @@
       $('fDesc').value = char.desc || '';
       $('fFirst').value = char.first || '';
       $('fExample').value = char.example || '';
-      $('charAvatar').src = char.avatar || placeholderAvatar(char.name);
+      $('charAvatar').src = safeAvatar(char.avatar, char.name);
+      // 备选开场白：整体重建，避免上一张卡的内容残留
+      const list = $('altGreetList');
+      if (list) {
+        list.innerHTML = '';
+        (Array.isArray(char.alternate_greetings) ? char.alternate_greetings : [])
+          .forEach((t) => addAltGreetRow(t));
+      }
+    },
+
+    /** 备选开场白追加一行（textarea + 删掉）；text 可为空 */
+    addAltGreetRow(text) {
+      return addAltGreetRow(text);
     },
 
     readCharForm() {
+      const alts = Array.from(document.querySelectorAll('#altGreetList textarea'))
+        .map((t) => t.value.trim())
+        .filter(Boolean);
       return {
         name: $('fName').value.trim() || '未命名角色',
         desc: $('fDesc').value.trim(),
         first: $('fFirst').value.trim(),
         example: $('fExample').value.trim(),
+        alternate_greetings: alts,
       };
     },
 
@@ -354,6 +425,20 @@
         vl.textContent = 'Let Me Go' + (ver ? ' v' + ver : '');
       }
 
+      // 数据区（1.28）：上次导出时间 + 引用自检结果
+      const bi = $('backupInfo');
+      if (bi) {
+        const label = (window.App && App.backupAgeLabel) ? App.backupAgeLabel() : '—';
+        bi.textContent = '上次导出：' + label + '（备份不含 API Key）';
+      }
+      const sc = $('selfCheckInfo');
+      if (sc) {
+        const r = Store.lastCheck;
+        if (!r) sc.textContent = '数据自检：未运行';
+        else if (r.ok) sc.textContent = '数据自检：正常';
+        else sc.textContent = '数据自检：发现 ' + r.count + ' 处引用异常（不影响使用，已记进控制台）';
+      }
+
       $('sKey').value = s.apiKey || '';
       $('sBase').value = s.baseUrl || '';
       $('sModel').value = s.model || '';
@@ -363,7 +448,89 @@
       $('sMemEvery').value = s.memEvery || 30;
       $('sTemp').value = s.temp || 1.1;
       $('sMaxTok').value = s.maxTok || 1000;
+      $('sTopP').value = s.topP != null ? s.topP : 1;
+      $('sFreqPen').value = s.freqPen != null ? s.freqPen : 0;
+      $('sPresPen').value = s.presPen != null ? s.presPen : 0;
+      $('sStop').value = s.stop || '';
+      $('sContextBudget').value = s.contextBudget || 6000;
+      $('sWorldScanDepth').value = s.worldScanDepth || 4;
+      $('sWorldBudgetPct').value = s.worldBudgetPct || 30;
+      $('sRetrievalK').value = s.retrievalK || 8;
       $('tempLabel').textContent = (s.temp || 1.1).toFixed(1);
+
+      $('sJailbreak').value = s.jailbreak || '';
+      this.renderPresetOptions(s.presetId || '');
+      $('sAuthorNote').value = s.authorNote || '';
+      $('sAuthorNoteDepth').value = s.authorNoteDepth != null ? s.authorNoteDepth : 3;
+      $('sAuthorNoteEvery').value = s.authorNoteEvery || 0;
+      $('sSeed').value = (s.seed === '' || s.seed == null) ? '' : s.seed;
+      const rbtn = $('sRegexBtn');
+      if (rbtn) rbtn.textContent = '正则规则（' + ((s.regex || []).length) + ' 条）';
+
+      // 思考型模型（v4-pro / reasoner）服务端不认这两个惩罚参数，禁用并变灰，免得用户以为坏了。
+      // 只影响输入框可用性，readSettings 仍照常读原值，换回普通模型后数值原样生效。
+      // 用 addEventListener + 模块级 flag：oninput = 会静默顶掉别人挂的处理器，重复进设置页也不能叠加。
+      if (!modelPenaltyBound) {
+        $('sModel').addEventListener('input', syncThinkingPenalty);
+        modelPenaltyBound = true;
+      }
+      syncThinkingPenalty();
+
+      // 后端档案：下拉里列出已存的几组。切换只改上面三个输入框，点「保存」才落库。
+      // 和 sModel 一样只绑一次，重复进设置页不能叠加监听。
+      if (!profilesBound) {
+        $('sProfilePick').addEventListener('change', (e) => {
+          const p = (Store.settings.profiles || []).find(x => x.id === e.target.value);
+          if (!p) return;
+          $('sKey').value = p.apiKey || '';
+          $('sBase').value = p.baseUrl || '';
+          $('sModel').value = p.model || '';
+          syncThinkingPenalty();
+          UI.toast('已载入「' + p.name + '」，点保存生效');
+        });
+        $('sProfileSave').addEventListener('click', () => {
+          const apiKey = $('sKey').value.trim();
+          if (!apiKey) return UI.toast('先把 Key 填上再存');
+          const baseUrl = $('sBase').value.trim() || 'https://api.deepseek.com';
+          const model = $('sModel').value.trim() || 'deepseek-flash';
+          const list = Store.settings.profiles || (Store.settings.profiles = []);
+          const name = model + ' @ ' + baseUrl.replace(/^https?:\/\//, '');
+          let p = list.find(x => x.baseUrl === baseUrl && x.model === model);
+          if (p) {
+            p.apiKey = apiKey;
+            p.name = name;
+          } else {
+            p = { id: 'p' + Date.now().toString(36), name, baseUrl, model, apiKey };
+            list.push(p);
+          }
+          Store.saveNow();
+          renderProfilePick();
+          $('sProfilePick').value = p.id;
+          UI.toast('已存为后端「' + name + '」');
+        });
+        $('sProfileDel').addEventListener('click', () => {
+          const id = $('sProfilePick').value;
+          const list = Store.settings.profiles || [];
+          const p = list.find(x => x.id === id);
+          if (!p) return UI.toast('先在下拉里选一个后端');
+          UI.confirmDanger({
+            title: '删掉这个后端？',
+            text: `将从本机移除后端「${p.name}」的地址、模型和 Key。\n` +
+                  `聊天记录不受影响，但以后要用得重新填一遍。`,
+            okText: '删掉',
+            solid: true,
+            onOk: () => {
+              const idx = list.indexOf(p);
+              if (idx >= 0) list.splice(idx, 1);
+              Store.saveNow();
+              renderProfilePick();
+              UI.toast('已删除');
+            },
+          });
+        });
+        profilesBound = true;
+      }
+      renderProfilePick();
     },
 
     readSettings() {
@@ -377,6 +544,29 @@
         memEvery: Math.max(10, Number($('sMemEvery').value) || 30),
         temp: Number($('sTemp').value),
         maxTok: Number($('sMaxTok').value) || 1000,
+        // Top P：空值和 0 都算「不限制」（存 0，engine 只发 0 < topP < 1）
+        topP: (function () {
+          const raw = $('sTopP').value.trim();
+          if (raw === '') return 0;
+          const n = Number(raw);
+          if (!Number.isFinite(n) || n <= 0) return 0;
+          return Math.min(1, n);
+        })(),
+        freqPen: Math.min(2, Math.max(-2, Number($('sFreqPen').value) || 0)),
+        presPen: Math.min(2, Math.max(-2, Number($('sPresPen').value) || 0)),
+        // 停止词原样存文本（一行一个），切分和校验都在 engine.samplingParams 里做
+        stop: $('sStop').value,
+        // 作者注：空 = 不启用；depth 夹在 0~20（0 = 紧贴最后一条历史之前）
+        authorNote: $('sAuthorNote').value,
+        authorNoteDepth: Math.min(20, Math.max(0, Number($('sAuthorNoteDepth').value) || 0)),
+        jailbreak: $('sJailbreak').value,
+        presetId: $('sPresetPick').value,
+        authorNoteEvery: Math.min(50, Math.max(0, Number($('sAuthorNoteEvery').value) || 0)),
+        seed: (function () { const v = $('sSeed').value.trim(); if (!v) return ''; const n = Number(v); return Number.isInteger(n) && n >= 0 ? n : ''; })(),
+        contextBudget: Math.min(200000, Math.max(1000, Number($('sContextBudget').value) || 6000)),
+        worldScanDepth: Math.min(50, Math.max(1, Number($('sWorldScanDepth').value) || 4)),
+        worldBudgetPct: Math.min(60, Math.max(5, Number($('sWorldBudgetPct').value) || 30)),
+        retrievalK: Math.min(50, Math.max(1, Number($('sRetrievalK').value) || 8)),
       };
     },
 
@@ -390,11 +580,36 @@
       }
       // 记一行一条，编号和别处的记录行对齐（No.001 起）
       list.innerHTML = mem.map((m, i) => `
-        <div class="mem-item" data-mem="${m.id}">
+        <div class="mem-item" data-mem="${esc(m.id)}">
           <span class="mi-no ef-field">No.${String(i + 1).padStart(3, '0')}</span>
           <div class="t">${esc(m.text)}</div>
-          <button class="x" data-del="${m.id}" aria-label="删除这条记忆">×</button>
+          <button class="x" data-del="${esc(m.id)}" aria-label="删除这条记忆">×</button>
         </div>`).join('');
+    },
+
+    /* ---------------- 世界书 ---------------- */
+    renderWorld() {
+      const list = $('worldList');
+      const entries = Store.worldEntries();
+      if (!entries.length) {
+        list.innerHTML = '<div class="hint">还没有条目。点下面的「新建」加一条。</div>';
+        return;
+      }
+      list.innerHTML = entries.map((e, i) => {
+        const tags = [];
+        if (e.constant) tags.push('常驻');
+        if (!e.enabled) tags.push('已停用');
+        const keys = e.keys.length ? e.keys.join('、') : (e.constant ? '' : '（没有触发词，不会被触发）');
+        return `
+        <div class="mem-item${e.enabled ? '' : ' off'}" data-world="${esc(e.id)}">
+          <span class="mi-no ef-field">No.${String(i + 1).padStart(3, '0')}</span>
+          <div class="t"><b>${esc(e.title)}</b>${tags.length ? ' <span class="ef-field">[' + esc(tags.join('/')) + ']</span>' : ''}
+            ${keys ? `<div class="hint">${esc(keys)}</div>` : ''}</div>
+          <button class="x" data-wmove="-1" data-id="${esc(e.id)}" aria-label="上移" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button class="x" data-wmove="1" data-id="${esc(e.id)}" aria-label="下移" ${i === entries.length - 1 ? 'disabled' : ''}>↓</button>
+          <button class="x" data-wdel="${esc(e.id)}" aria-label="删除这条世界书">×</button>
+        </div>`;
+      }).join('');
     },
 
     /* ---------------- 底部弹层 ---------------- */
@@ -454,8 +669,16 @@
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  function placeholderAvatar(name) {
-    const ch = (name || '?').trim().charAt(0) || '?';
+  /**
+   * 头像取值的唯一入口：合法 data:image 才用，否则退回占位图。
+   * 渲染时还要再 esc 一次 —— 导入的数据不可信，别让引号跑出属性。
+   */
+  function safeAvatar(u, name) {
+    const v = (window.Store && Store.sanitizeAvatar) ? Store.sanitizeAvatar(u) : '';
+    return v || placeholderAvatar(name || '?');
+  }
+
+  function placeholderAvatar(name) {    const ch = (name || '?').trim().charAt(0) || '?';
     // 统一冷色调（靛蓝 → 紫 → 蓝绿），跟整体设计语言一致
     // Endfield 中性灰阶（去掉蓝紫）；字色 #EDEDED，在最浅的 #5C5C5C 上仍有 5.7:1
     const colors = ['#2E2E2E', '#3A3A3A', '#454542', '#4F4F4B', '#5C5C5C', '#353535'];
@@ -469,17 +692,92 @@
     return 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
   }
 
+  /** display 正则：只在渲染前改写，不动存储。engine 没加载时原样返回。 */
+  function dispText(t, side) {
+    const s = t == null ? '' : String(t);
+    if (window.Engine && Engine.applyRegex) return Engine.applyRegex(s, 'display', side || null);
+    return s;
+  }
+
+  // sModel 的思考模型联动只绑一次；重复进设置页不能叠加监听
+  let modelPenaltyBound = false;
+
+  /**
+   * 后端档案下拉：把已存的后端列出来，并尽量高亮「当前填的这组」。
+   * 判断靠 baseUrl + model 两个字段 —— 同一组里 Key 换了也算同一组。
+   */
+  let profilesBound = false;
+  function renderProfilePick() {
+    const sel = $('sProfilePick');
+    if (!sel) return;
+    const list = Store.settings.profiles || [];
+    sel.innerHTML = '<option value="">（未选择）</option>' +
+      list.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+    const baseUrl = ($('sBase').value || '').trim() || 'https://api.deepseek.com';
+    const model = ($('sModel').value || '').trim() || 'deepseek-flash';
+    const cur = list.find(p => p.baseUrl === baseUrl && p.model === model);
+    sel.value = cur ? cur.id : '';
+  }
+
+  function syncThinkingPenalty() {
+    const thinking = /reasoner|pro/i.test($('sModel').value.trim());
+    for (const id of ['sFreqPen', 'sPresPen']) {
+      $(id).disabled = thinking;
+      $(id).style.opacity = thinking ? '0.45' : '';
+    }
+  }
+
   function msgHtml(m, i, char) {
     if (m.role === 'sys') {
       return `<div class="msg sys"><div class="bubble">${esc(m.content)}</div></div>`;
     }
     const isUser = m.role === 'user';
     const name = isUser ? Store.settings.userName : (char ? char.name : 'AI');
-    const av = isUser ? '' : (char && char.avatar ? char.avatar : placeholderAvatar(name));
+    const av = isUser ? '' : safeAvatar(char && char.avatar, name);
+    // 多候选：只在 AI 气泡、且候选多于一条时出现 ‹ 2/3 ›
+    const swipes = Array.isArray(m.swipes) ? m.swipes : [];
+    const nav = (!isUser && swipes.length > 1)
+      ? `<div class="swipe-nav">
+          <button class="sw-b" data-swdir="-1"${(m.swipeIdx || 0) <= 0 ? ' disabled' : ''} aria-label="上一条候选">‹</button>
+          <span class="sw-n">${(m.swipeIdx || 0) + 1}/${swipes.length}</span>
+          <button class="sw-b" data-swdir="1"${(m.swipeIdx || 0) >= swipes.length - 1 ? ' disabled' : ''} aria-label="下一条候选">›</button>
+        </div>`
+      : '';
+    // 思考型模型会带回推理过程：默认折叠，点开才看，别让它把正文顶下去
+    const think = (!isUser && m.reasoning)
+      ? `<details class="think"><summary>思考过程</summary><pre>${esc(m.reasoning)}</pre></details>`
+      : '';
     return `<div class="msg ${isUser ? 'user' : 'ai'}" data-i="${i}">
-      ${isUser ? '' : `<img class="av" src="${av}" alt="">`}
-      <div class="bubble">${esc(m.content)}</div>
+      ${isUser ? '' : `<img class="av" src="${esc(av)}" alt="">`}
+      ${think}
+      <div class="bubble">${esc(dispText(m.content, m.role === 'user' ? 'user' : 'ai'))}</div>
+      ${nav}
     </div>`;
+  }
+
+  /**
+   * 备选开场白追加一行（textarea + 删掉）。
+   * 用逐行增删而不是整表重绘：重绘会把用户正在输入的内容（还没保存的）冲掉。
+   */
+  function addAltGreetRow(text) {
+    const list = $('altGreetList');
+    if (!list) return null;
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:8px;align-items:flex-start;margin-bottom:8px';
+    const ta = document.createElement('textarea');
+    ta.rows = 2;
+    ta.placeholder = '另一句开场白（换个时间、场景或心情）';
+    ta.value = text == null ? '' : String(text);
+    ta.style.flex = '1';
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'btn-s';
+    del.textContent = '删掉';
+    del.addEventListener('click', () => row.remove());
+    row.appendChild(ta);
+    row.appendChild(del);
+    list.appendChild(row);
+    return row;
   }
 
   window.UI = UI;

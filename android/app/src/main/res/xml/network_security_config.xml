@@ -1,14 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  允许明文 HTTP：
-  用户可能把接口地址指向自己搭的服务器（http://192.168.x.x:8080）或本地转发，
-  这在酒馆类客户端里是常见用法。HTTPS 请求不受影响。
+  release 默认（云版）：只信系统 CA，不开明文。
+  本地版在 src/local/res/xml/ 里覆盖成允许明文；
+  debug 构建在 src/debug/res/xml/ 里覆盖成信任用户 CA（方便抓包调试）。
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
-            <certificates src="user" />
         </trust-anchors>
     </base-config>
 </network-security-config>

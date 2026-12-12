@@ -121,7 +121,6 @@ img{display:block}
 .ef-contours-a{top:0;right:0;width:min(58vw,240px);aspect-ratio:1}
 .ef-contours-b{bottom:0;left:0;width:min(46vw,190px);aspect-ratio:1}
 #screen-home > *:not(.ef-contours){position:relative;z-index:1}
-#screen-home > .empty{position:absolute}
 
 .page-head{padding:12px var(--gutter) 0;position:relative}
 .page-title{
@@ -263,6 +262,8 @@ img{display:block}
 }
 .item:active{transform:translateX(6px)}
 .item:active::before{transform:scaleY(1)}
+/* 长按是打开操作菜单的手势：列表项里不要触发文字选择/长按选词浮层 */
+.item,.item *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 @keyframes efRow{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 
 .item .avatar{
@@ -294,10 +295,15 @@ img{display:block}
 
 /* 空状态：细线框里铺斜线纹，中间一块纸色底的句子（虚线留给“草稿”，这里不用） */
 .empty{
-  position:absolute;top:46%;left:var(--gutter);right:var(--gutter);
-  transform:translateY(-50%);pointer-events:none;
+  flex:1 1 auto;min-height:0;
+  margin:22px var(--gutter) calc(110px + var(--safe-b));
+  display:flex;align-items:center;justify-content:center;
+  pointer-events:none;
 }
+/* 列表为空时不要跟空状态抢高度（否则空状态被挤到屏幕外） */
+#charList:empty,#chatList:empty{flex:0 0 auto;padding:0}
 .empty-box{
+  width:100%;
   padding:18px;
   border:var(--ef-hairline) solid var(--ef-ink-2);
   background:var(--ef-hatch);
@@ -368,6 +374,38 @@ img{display:block}
   border-bottom:var(--ef-hairline) solid var(--ef-rule);
 }
 
+/* 并排按钮（后端档案那几个） */
+.btn-row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 2px}
+.btn-row .btn-s{flex:1 1 auto;min-width:130px}
+/* 分支标记：会话是复制出来的 */
+.tag-branch{
+  display:inline-block;margin-left:6px;padding:1px 5px;
+  font-size:10.5px;letter-spacing:.08em;
+  color:var(--ef-ink-2);
+  border:var(--ef-hairline) solid var(--ef-rule);
+  vertical-align:2px;
+}
+
+/* 多候选翻页：只在 AI 气泡下方出现，独占一行，靠左对齐头像后的位置 */
+.msg.ai{flex-wrap:wrap}
+.msg .swipe-nav{
+  flex:0 0 100%;
+  display:flex;align-items:center;gap:2px;margin:2px 0 0 42px;
+  font-size:12px;color:var(--ef-ink-2);
+}
+.msg .sw-b{
+  width:26px;height:24px;padding:0;line-height:1;
+  background:transparent;color:var(--ef-ink);
+  border:var(--ef-hairline) solid var(--ef-rule);
+  font-size:15px;cursor:pointer;
+}
+.msg .sw-b:disabled{opacity:.3;cursor:default}
+.msg .sw-n{
+  min-width:34px;text-align:center;
+  font-family:var(--ef-font-mono);
+  letter-spacing:.04em;
+}
+
 /* 打字指示：6 段方块依次点亮（不确定进度，允许循环） */
 .typing{display:flex;gap:3px;padding:0 var(--gutter) 10px 58px;align-items:center}
 .typing span{
@@ -405,6 +443,33 @@ img{display:block}
   transition:background var(--ef-d-press) var(--ef-ease);
 }
 .icon-mini:active{background:var(--ef-chip)}
+/* 命令键：次要按钮。静止是细线切角块（墨字），按下黄色从左擦入；不抢发送键的位置 */
+.cmd-btn{
+  width:44px;height:44px;flex:0 0 auto;
+  display:flex;align-items:center;justify-content:center;
+  position:relative;overflow:hidden;
+  border:var(--ef-hairline) solid var(--ef-rule);
+  color:var(--ef-ink);background:transparent;
+  font-family:var(--ef-font-mono,inherit);
+  font-size:15px;font-weight:var(--ef-w-label);
+  letter-spacing:.14em;text-indent:.14em;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - var(--ef-cut)),calc(100% - var(--ef-cut)) 100%,0 100%);
+  transition:color var(--ef-d-press) var(--ef-ease),border-color var(--ef-d-press) var(--ef-ease);
+}
+/* 擦入的黄色块：从左侧0宽到满宽，用 mech 曲线；文字压在上面用墨色 */
+.cmd-btn::before{
+  content:"";position:absolute;inset:0;z-index:0;
+  background:var(--ef-signal);
+  transform:scaleX(0);transform-origin:left center;
+  transition:transform var(--ef-d-press) var(--ef-ease);
+}
+.cmd-btn > span{position:relative;z-index:1}
+.cmd-btn:active{color:var(--ef-on-signal);border-color:var(--ef-signal)}
+.cmd-btn:active::before{transform:scaleX(1)}
+.cmd-btn:focus-visible{outline:2px solid var(--ef-trace);outline-offset:2px}
+@media (prefers-reduced-motion: reduce){
+  .cmd-btn::before{transition:none}
+}
 .send-btn{
   width:44px;height:44px;flex:0 0 auto;
   display:flex;align-items:center;justify-content:center;
@@ -586,6 +651,10 @@ input[type=range]:focus-visible::-webkit-slider-thumb{
   color:var(--ef-ink-2);font-size:18px;line-height:1;
 }
 .mem-item .x:active{color:var(--ef-danger)}
+.mem-item .x:disabled{opacity:.25}
+.mem-item.off .t{opacity:.5}
+/* 世界书一行有三颗按钮，收窄一点但保持 44 高 */
+[data-world] .x{width:36px}
 
 /* ============================================================
    悬浮按钮：黄色方块 + 切角
@@ -641,6 +710,17 @@ input[type=range]:focus-visible::-webkit-slider-thumb{
   transition:background var(--ef-d-press) var(--ef-ease),color var(--ef-d-press) var(--ef-ease);
 }
 .sheet-btn:active{background:var(--ef-signal);color:var(--ef-on-signal)}
+/* 暂不可用：斜线纹铺底 + 灰字，按下去不填命令，只说明原因 */
+.sheet-btn.is-off{color:var(--ef-ink-2);background-image:var(--ef-hatch);cursor:default}
+.sheet-btn.is-off:active{background:var(--ef-chip);color:var(--ef-ink-2)}
+.sb-off{
+  margin-left:auto;flex:0 0 auto;
+  padding:2px 6px;
+  font-size:11px;font-weight:var(--ef-w-label);letter-spacing:.08em;
+  color:var(--ef-ink-2);
+  border:var(--ef-hairline) solid var(--ef-rule);
+  background:var(--ef-panel);
+}
 .sheet-btn.danger{color:var(--ef-danger);margin-top:12px}
 .sheet-btn.danger:active{background:var(--ef-chip);color:var(--ef-danger)}
 .sheet-btn.danger-solid{
@@ -701,3 +781,45 @@ input[type=range]:focus-visible::-webkit-slider-thumb{
   from{clip-path:inset(0 100% 0 0)}
   to  {clip-path:inset(0 0 0 0)}
 }
+/* 思考过程：默认折叠，点开才展开；等宽字体 + 暗一档，跟正文区分开 */
+.msg.ai .think{
+  flex:0 0 100%;
+  margin:0 0 4px 42px;
+  border-left:2px solid var(--ef-rule);
+  padding-left:8px;
+}
+.msg.ai .think summary{
+  cursor:pointer;font-size:12px;color:var(--ef-ink-2);
+  list-style:none;user-select:none;
+}
+.msg.ai .think summary::-webkit-details-marker{display:none}
+.msg.ai .think summary::before{content:'▸ ';}
+.msg.ai .think[open] summary::before{content:'▾ ';}
+.msg.ai .think pre{
+  margin:6px 0 0;white-space:pre-wrap;word-break:break-word;
+  font-size:12px;line-height:1.55;color:var(--ef-ink-2);
+  font-family:inherit;
+}
+/* ---------- 备份提醒条（1.28） ---------- */
+.backup-hint{
+  display:flex;align-items:center;gap:10px;
+  margin:10px 0 0;padding:10px 12px;
+  border-left:3px solid var(--ef-signal);
+  background:var(--ef-panel);
+  font-size:13px;line-height:1.4;color:var(--ef-ink);
+}
+.backup-hint[hidden]{display:none}
+.backup-hint .bh-k{flex:0 0 auto;color:var(--ef-ink-2);letter-spacing:.14em;font-size:11px}
+.backup-hint .bh-t{flex:1 1 auto;min-width:0}
+.backup-hint .bh-act{
+  flex:0 0 auto;border:0;cursor:pointer;
+  padding:6px 12px;
+  background:var(--ef-signal);color:var(--ef-on-signal);
+  font:inherit;font-weight:600;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%);
+}
+.backup-hint .bh-act:active{opacity:.8}
+
+/* 世界书 / 记忆库：第一行别贴着页头分隔线（1.28） */
+#screen-world .scroll > :first-child,
+#screen-mem .scroll > :first-child{margin-top:12px}

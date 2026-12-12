@@ -8,10 +8,17 @@ gen_icon_v2.py — 从用户提供的图生成 App 图标
 """
 from PIL import Image, ImageDraw, ImageFilter
 import os
+import sys
 
-SRC = r"C:\Users\HXTY\Documents\deepseek-harness\default-workspace\aitavern\build\user_icon_src.png"
-RES = r"C:\Users\HXTY\Documents\deepseek-harness\default-workspace\aitavern\android\app\src\main\res"
-WEB = r"C:\Users\HXTY\Documents\deepseek-harness\default-workspace\aitavern\app\img"
+# 源图 / 输出目录可用命令行覆盖：
+#   python tools/gen_icon_v2.py 源图.png [res 目录] [网页 img 目录]
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO, "tools", "user_icon_src.png")
+RES = sys.argv[2] if len(sys.argv) > 2 else os.path.join(REPO, "android", "app", "src", "main", "res")
+WEB = sys.argv[3] if len(sys.argv) > 3 else os.path.join(REPO, "app", "img")
+
+if not os.path.exists(SRC):
+    raise SystemExit("找不到源图：%s（用 python tools/gen_icon_v2.py 源图.png 指定）" % SRC)
 
 SIZES = {
     "mipmap-mdpi": 48,

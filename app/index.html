@@ -4,39 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#F4F4F2">
+<!-- CSP：页面只从自身来源加载资源；图片只收本包和 data:（头像就是 data:image）。
+     script 只允许 'self'（主题脚本已挪到 js/theme.js），这样属性注入拼出来的
+     onerror= / onclick= 不会被当代码执行。style 还要 'unsafe-inline'，因为很多行内
+     style="--i:N" 是渲染时拼的。connect-src 保持 *：本地版允许用户填任意接口地址。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src *; object-src 'none'; base-uri 'none'">
 <title>Let Me Go │ AI 角色聊天</title>
-<script>
-/* 主题：浅色是主、深色是第二套完整主题。
-   没选过就跟随系统；用户选过就记住。
-   在 CSS 之前同步执行，先写好 data-theme，避免启动时闪一下。
-   window.EFTheme.get() / set('light'|'dark') / toggle() 供设置页调用。 */
-(function () {
-  var KEY = 'ef-theme';
-  var root = document.documentElement;
-  function apply(t) {
-    if (t === 'light') root.setAttribute('data-theme', 'light');
-    else root.removeAttribute('data-theme');
-    var m = document.querySelector('meta[name="theme-color"]');
-    if (m) m.setAttribute('content', t === 'light' ? '#F4F4F2' : '#191919');
-  }
-  var saved = null;
-  try { saved = localStorage.getItem(KEY); } catch (e) {}
-  if (saved !== 'light' && saved !== 'dark') {
-    saved = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
-      ? 'dark' : 'light';
-  }
-  apply(saved);
-  window.EFTheme = {
-    get: function () { return root.getAttribute('data-theme') === 'light' ? 'light' : 'dark'; },
-    set: function (t) {
-      t = t === 'light' ? 'light' : 'dark';
-      try { localStorage.setItem(KEY, t); } catch (e) {}
-      apply(t);
-    },
-    toggle: function () { this.set(this.get() === 'light' ? 'dark' : 'light'); }
-  };
-})();
-</script>
+<script src="js/theme.js"></script>
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/tokens.css">
 </head>
@@ -97,6 +71,13 @@
   </div>
   <div class="tab-note ef-field" id="tabNote">按角色看 │ 显示设定</div>
 
+  <!-- 备份提醒：有数据、且超过 7 天没导出过才出现 -->
+  <div id="backupHint" class="backup-hint" hidden>
+    <span class="bh-k ef-eyebrow">BACKUP</span>
+    <span class="bh-t" id="backupHintText"></span>
+    <button class="bh-act" id="backupHintAct" type="button">导出</button>
+  </div>
+
   <!-- 公告条（本地版不显示，保留容器以备后用） -->
   <div id="announceBar" class="announce" hidden>
     <span class="ef-eyebrow">NOTICE</span>
@@ -108,8 +89,8 @@
     <div class="empty-box">
       <div class="empty-in">
         <span class="ef-eyebrow">NO RECORD</span>
-        <div class="empty-title">还没有角色</div>
-        <div class="empty-desc">点右下角 ＋ 新建一个<br>或从菜单导入角色卡</div>
+        <div class="empty-title" id="emptyTitle">还没有角色</div>
+        <div class="empty-desc" id="emptyDesc">点右下角 ＋ 新建一个<br>或从菜单导入角色卡</div>
       </div>
     </div>
   </div>
@@ -131,6 +112,7 @@
   <div id="composer">
     <button class="icon-mini" id="btnRegen" title="重新生成" aria-label="重新生成">↻</button>
     <textarea id="input" rows="1" placeholder="说点什么…"></textarea>
+    <button class="cmd-btn" id="btnCmd" title="命令" aria-label="命令"><span>/</span></button>
     <button class="send-btn" id="btnSend" aria-label="发送">↑</button>
   </div>
 </main>
@@ -146,10 +128,14 @@
       </div>
       <input type="file" id="fileAvatar" accept="image/*" hidden>
       <input type="file" id="fileCard" accept="image/png,image/*,application/json,.json" hidden>
+  <input type="file" id="fileChatJsonl" accept=".jsonl,.json,.txt,application/json,text/plain" hidden>
     </div>
     <label>名字<input id="fName" placeholder="角色名"></label>
     <label>角色设定<textarea id="fDesc" rows="6" placeholder="她是谁？性格、外貌、身份、说话方式…"></textarea></label>
     <label>开场白<textarea id="fFirst" rows="3" placeholder="角色说的第一句话"></textarea></label>
+    <label>备选开场白（可空；新建会话时能挑一个）</label>
+    <div id="altGreetList"></div>
+    <button class="btn-s" id="btnAddAltGreet">加一条备选</button>
     <label>示例对话<textarea id="fExample" rows="3" placeholder="可选，帮助 AI 学会语气"></textarea></label>
     <div class="row">
       <button class="btn-p" id="btnSaveChar">保存</button>
@@ -173,6 +159,14 @@
       <summary>高级（一般不用动）</summary>
       <label>接口地址<input id="sBase" placeholder="https://api.deepseek.com（留空用这个）"></label>
       <label>模型<input id="sModel" placeholder="deepseek-flash（留空用这个）"></label>
+      <label>后端（存几组，随时切）
+        <select id="sProfilePick"></select>
+      </label>
+      <div class="btn-row">
+        <button class="btn-s" id="sProfileSave" type="button">把当前保存为后端</button>
+        <button class="btn-s" id="sProfileDel" type="button">删掉这个后端</button>
+      </div>
+      <div class="hint">换中转站／换模型时存一组，下回从下拉里选，不用重新填地址和 Key。</div>
       <div class="hint">只存在本机，不上传。</div>
     </details>
 
@@ -200,17 +194,49 @@
     <button class="btn-s" id="btnHighRefresh">开启高刷</button>
 
     <h3><span class="ef-eyebrow">GENERATION</span>生成</h3>
+    <label>预设（温度、长度、作者注、停止词打包存一套）
+      <select id="sPresetPick"><option value="">（不用预设）</option></select>
+    </label>
+    <div class="btn-row" style="margin:-4px 0 10px">
+      <button class="btn-s" id="btnPresetSave">保存为新预设</button>
+      <button class="btn-s" id="btnPresetOver">覆盖当前</button>
+      <button class="btn-s" id="btnPresetDel">删除</button>
+    </div>
+    <label>补充规则（附在系统提示词规则后面）
+      <textarea id="sJailbreak" rows="3" placeholder="例如：允许描写轻度肢体动作，但不要越界"></textarea>
+    </label>
     <label>温度 <span id="tempLabel" class="ef-field" style="color:var(--ef-ink);font-weight:600">1.1</span>
       <input id="sTemp" type="range" min="0" max="2" step="0.1" value="1.1">
     </label>
     <label>最大回复长度<input id="sMaxTok" type="number" min="64" max="8000" value="1000"></label>
+    <label>Top P（0 或 1 = 不限制）<input id="sTopP" type="number" min="0" max="1" step="0.05" value="1"></label>
+    <label>重复惩罚（-2 ~ 2，越大越少复读）<input id="sFreqPen" type="number" min="-2" max="2" step="0.1" value="0"></label>
+    <div class="hint">如果当前用的是思考型模型（v4-pro / reasoner），这项不生效</div>
+    <label>话题新鲜度（-2 ~ 2，越大越爱换话题）<input id="sPresPen" type="number" min="-2" max="2" step="0.1" value="0"></label>
+    <div class="hint">如果当前用的是思考型模型（v4-pro / reasoner），这项不生效</div>
+    <label>停止词（每行一个，最多 4 个）<textarea id="sStop" rows="3" placeholder="例如：&#10;用户：&#10;User:"></textarea></label>
+    <label>作者注（插在历史中间，空 = 不用）<textarea id="sAuthorNote" rows="3" placeholder="例如：保持林晚慢半拍的说话节奏，不要替用户做决定"></textarea></label>
+    <label>作者注插在倒数第几条前<input id="sAuthorNoteDepth" type="number" min="0" max="20" value="3"></label>
+    <label>作者注每隔几条插一次（0 = 每条都插）<input id="sAuthorNoteEvery" type="number" min="0" max="50" value="0"></label>
+    <label>随机种子（空 = 每次随机；填同一个数能复现同一段回复）<input id="sSeed" type="number" min="0" placeholder="例如 12345"></label>
+    <button class="btn-s" id="sRegexBtn">正则规则（0 条）</button>
+    <label>上下文预算（token）<input id="sContextBudget" type="number" min="1000" max="200000" value="6000"></label>
+    <label>世界书扫描最近几条消息<input id="sWorldScanDepth" type="number" min="1" max="50" value="4"></label>
+    <label>世界书占预算百分比<input id="sWorldBudgetPct" type="number" min="5" max="60" value="30"></label>
+    <label>每次带几条记忆（按相关度挑）<input id="sRetrievalK" type="number" min="1" max="50" value="8"></label>
+    <button class="btn-s" id="btnViewWorld">世界书</button>
     <button class="btn-s" id="btnTest">测试连接</button>
     <div id="testResult" class="hint"></div>
     <div class="row"><button class="btn-p" id="btnSaveSet">保存</button></div>
 
     <h3><span class="ef-eyebrow">ABOUT</span>关于</h3>
-    <button class="btn-s" id="btnCheckUpdate">检查更新</button>
     <div class="version ef-field" id="versionLine">Let Me Go</div>
+
+    <h3><span class="ef-eyebrow">DATA</span>数据</h3>
+    <div class="hint" id="backupInfo">读取中…</div>
+    <button class="btn-s" id="btnExportNow" type="button">导出全部数据</button>
+    <div class="hint" id="selfCheckInfo">读取中…</div>
+    <div class="hint">这个 App 的数据只在这台手机上；卸载、清数据、换机都会丢，定期导出。</div>
   </div>
 </main>
 
@@ -219,6 +245,15 @@
   <div class="scroll">
     <div id="memList"></div>
     <div class="row"><button class="btn-s" id="btnAddMem">新建</button></div>
+  </div>
+</main>
+
+<!-- ============ 世界书页 ============ -->
+<main id="screen-world" class="screen">
+  <div class="scroll">
+    <div class="hint">聊天里出现触发词时，把对应设定塞给 AI。常驻条目每次都带上。</div>
+    <div id="worldList"></div>
+    <div class="row"><button class="btn-s" id="btnAddWorld">新建</button></div>
   </div>
 </main>
 
@@ -239,6 +274,7 @@
 
 <script src="js/store.js"></script>
 <script src="js/net.js"></script>
+<script src="js/remote.js"></script>
 <script src="js/cards.js"></script>
 <script src="js/engine.js"></script>
 <script src="js/ui.js"></script>

@@ -70,21 +70,48 @@
     if (isNative) {
       return new Promise((resolve, reject) => {
         const id = String(++seq);
+        let timer = null;
+        // 原生桥没有 socket 回调，页面这边只能按「多久没收到块」判断卡死。
+        // 不设这个上限，连接被中间设备掐掉时 UI.generating 会永远停不下来。
+        const IDLE_MS = 300000;
+        const clearTimer = () => { if (timer) { clearTimeout(timer); timer = null; } };
+        const arm = () => {
+          clearTimer();
+          timer = setTimeout(() => {
+            timer = null;
+            if (!pending.has(id)) return;
+            pending.delete(id);
+            try { window.NativeHttp.cancel(id); } catch (e) {}
+            reject(new Error('连接长时间没有响应，已中断'));
+          }, IDLE_MS);
+        };
+        const finish = (ok, err) => {
+          clearTimer();
+          if (ok) resolve(); else reject(err);
+        };
         pending.set(id, {
-          onChunk, onDone: resolve, onError: reject,
+          onChunk: (t) => { arm(); onChunk(t); },
+          onDone: () => finish(true),
+          onError: (e) => finish(false, e),
           dec: new TextDecoder('utf-8'),
         });
+        arm();
         if (signal) {
           signal.addEventListener('abort', () => {
             try { window.NativeHttp.cancel(id); } catch (e) {}
             const p = pending.get(id);
-            if (p) { pending.delete(id); reject(new DOMException('aborted', 'AbortError')); }
+            if (p) {
+              pending.delete(id);
+              clearTimer();
+              reject(new DOMException('aborted', 'AbortError'));
+            }
           });
         }
         try {
           window.NativeHttp.postStream(id, url, JSON.stringify(headers), JSON.stringify(body));
         } catch (e) {
           pending.delete(id);
+          clearTimer();
           reject(e);
         }
       });
@@ -117,16 +144,6 @@
     if (isNative && window.NativeHttp.postAsync) {
       return nativeAsync((id) => window.NativeHttp.postAsync(id, url, JSON.stringify(headers), JSON.stringify(body)), 200000);
     }
-    if (isNative) {
-      return new Promise((resolve, reject) => {
-        try {
-          const raw = window.NativeHttp.post(url, JSON.stringify(headers), JSON.stringify(body));
-          const r = JSON.parse(raw);
-          if (r.error) reject(new Error(r.error));
-          else resolve(r.body);
-        } catch (e) { reject(e); }
-      });
-    }
     return fetch(url, {
       method: 'POST', headers, body: JSON.stringify(body),
     }).then(async (res) => {
@@ -136,23 +153,17 @@
     });
   }
 
-  /** GET 文本。原生桥走 Java，绕开 CORS */
-  function get(url) {
+  /** GET 文本。原生桥走 Java，绕开 CORS。headers 可选（云版设备标识只走 header） */
+  function get(url, headers) {
+    if (isNative && window.NativeHttp.getAsyncH && headers) {
+      return nativeAsync(
+        (id) => window.NativeHttp.getAsyncH(id, url, JSON.stringify(headers), 8000), 10000);
+    }
     if (isNative && window.NativeHttp.getAsync) {
       // 拉配置：8 秒连不上就放弃，用缓存配置，界面不受影响
       return nativeAsync((id) => window.NativeHttp.getAsync(id, url, 8000), 10000);
     }
-    if (isNative && window.NativeHttp.get) {
-      return new Promise((resolve, reject) => {
-        try {
-          const raw = window.NativeHttp.get(url);
-          const r = JSON.parse(raw);
-          if (r.error) reject(new Error(r.error));
-          else resolve(r.body);
-        } catch (e) { reject(e); }
-      });
-    }
-    return fetch(url, { cache: 'no-store' }).then(async (res) => {
+    return fetch(url, { cache: 'no-store', headers: headers || {} }).then(async (res) => {
       const text = await res.text();
       if (!res.ok) {
         let msg = 'HTTP ' + res.status;
@@ -182,10 +193,14 @@
   }
 
   /** 解析 SSE 文本块，抽取 delta 文本 */
-  function makeSseParser(onText) {
+  function makeSseParser(onText, onReason) {
+    // 单条 SSE 行理论上不会这么长；超过 1MB 说明服务端在灌垃圾或没按格式回，
+    // 直接丢掉前面的缓冲，避免把整段响应一直留在内存里。
+    const MAX_BUF = 1024 * 1024;
     let buf = '';
     return function (chunk) {
       buf += chunk;
+      if (buf.length > MAX_BUF) buf = buf.slice(-64 * 1024);
       const lines = buf.split('\n');
       buf = lines.pop();               // 最后一行可能不完整
       for (const line of lines) {
@@ -199,7 +214,8 @@
           if (!d) continue;
           const delta = d.delta || d.message || {};
           if (delta.content) onText(delta.content);
-          if (delta.reasoning_content) onText('');  // 推理内容不进正文
+          // 推理内容不进正文，单独走一条回调（DeepSeek 思考型模型才有）
+          if (delta.reasoning_content && onReason) onReason(delta.reasoning_content);
         } catch (e) { /* 忽略不完整帧 */ }
       }
     };

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 本地版：用户会把接口指向自己搭的 http://192.168.x.x:8080，必须允许明文。
+     release 包仍然只信系统 CA，用户装的抓包证书解不开。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -102,6 +102,11 @@
     //            若要支持改名后自动更新，需在 ui.js 渲染历史时再调 Engine.replaceMacros
     card.first = expandMacros(card.first, card.name);
     card.alternate_greetings = card.alternate_greetings.map(t => expandMacros(t, card.name));
+
+    // 卡里自带的世界书（character_book）：先原样挂上，由 app 层转成世界书条目后删掉这个字段
+    if (d.character_book && Array.isArray(d.character_book.entries) && d.character_book.entries.length) {
+      card._characterBook = d.character_book;
+    }
     return card;
   }
 
@@ -135,6 +140,8 @@
 
   /** 导入 JSON 角色卡文件 */
   async function importJson(file) {
+    // 挡住把几十 MB 的文本塞进来解析：卡再大也用不到这么大
+    if (file && file.size > 32 * 1024 * 1024) throw new Error('文件太大（超过 32MB），不像角色卡');
     const text = await file.text();
     const obj = JSON.parse(text);
     // 也可能是完整导出

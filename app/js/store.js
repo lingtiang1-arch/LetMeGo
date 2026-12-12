@@ -9,17 +9,37 @@
       apiKey: '',
       baseUrl: 'https://api.deepseek.com',
       model: 'deepseek-flash',
+      // 后端档案：存几组「地址 + 模型 + Key」，下拉里随时切
+      // 每项 { id, name, baseUrl, model, apiKey }
+      profiles: [],
       userName: '你',
       userPersona: '',
       memOn: true,
       memEvery: 30,
       temp: 1.1,
       maxTok: 1000,
+      topP: 1,      // 1 = 不限制（不发送）
+      freqPen: 0,   // frequency_penalty，0 = 不发送
+      presPen: 0,   // presence_penalty，0 = 不发送
+      stop: '',     // 停止词，一行一个纯文本；engine 负责切分，空 = 不发送
+      authorNote: '',       // 作者注：插在历史中间的一段提醒，空 = 不启用
+      authorNoteDepth: 3,   // 插在历史倒数第几条之前；0 = 紧贴最后一条历史之前
+    authorNoteEvery: 0,   // 每多少条历史才插一次作者注；0 = 每条都插
+      regex: [],            // 正则规则：[{ id, name, find, replace, mode, scope, enabled }]
+      contextBudget: 6000, // 上下文预算（token 估算，和 engine 的 MAX_CONTEXT_TOKENS 同一把尺、默认 6000）
+      worldScanDepth: 4,    // 世界书扫描最近几条消息找触发词
+      worldBudgetPct: 30,   // 世界书最多占上下文预算的百分比
+      retrievalK: 8,        // 每次按相关度带几条长期记忆进 system（不整包塞）
+    jailbreak: '',
+    presets: [],
+    seed: '',             // 随机种子；空 = 不发送，让服务端随机
     },
     characters: [],
+    // 世界书：entries 每项 { id, title, keys:[], content, enabled, constant, order }
+    worldbook: { entries: [] },
     chats: {},     // chatId -> { charId, messages: [], memory: [], summarizedUpTo: 0 }
     activeChat: null,
-    schema: 1,
+    schema: 2,
   };
 
   // 深合并默认值，防止旧版本缺字段
@@ -33,6 +53,174 @@
     return out;
   }
 
+  // 世界书条目的上限（超出直接拒收，不静默截断，免得用户以为存上了）
+  const WORLD_ENTRY_MAX_CHARS = 4000;
+  const WORLD_ENTRY_LIMIT = 200;
+
+  /** 触发词：允许用户写 "a,b、c" 或一行一个，统一拆成数组 */
+  function splitKeys(v) {
+    if (Array.isArray(v)) return v.map((k) => String(k).trim()).filter(Boolean);
+    return String(v == null ? '' : v)
+      .split(/[,，、\n]/)
+      .map((k) => k.trim())
+      .filter(Boolean);
+  }
+
+  /**
+   * 头像校验：只接受 data:image/...;base64 的内联图片（占位图也是这种形式）。
+   * 备份文件是外部输入，之前会把任意字符串直接塞进 <img src>，
+   * 一个带引号的 avatar 就能闭合并拼出 onerror= 事件。
+   */
+  const AVATAR_RE = /^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=\s]+$/;
+
+  function sanitizeAvatar(v) {
+    const s = typeof v === 'string' ? v.trim() : '';
+    if (!s) return '';
+    if (s.length > 2000000) return '';        // 单张头像上限 ~1.5MB 原始数据
+    if (AVATAR_RE.test(s)) return s;
+    return '';
+  }
+
+  /** 导入的数据整体过一遍：角色头像不合法就清空，别让它进到渲染层 */
+  function sanitizeCharacters(d) {
+    if (!d || !Array.isArray(d.characters)) return;
+    d.characters = d.characters.filter((c) => c && typeof c === 'object').map((c) => {
+      c.avatar = sanitizeAvatar(c.avatar);
+      return c;
+    });
+  }
+
+  /* ---------------- 导入数据的形状校验 ----------------
+     备份文件是外部输入。它的 id 会原样拼进 HTML 属性
+     （data-char / data-chat / data-mem / data-rx / option value），
+     一个带引号的 id 就能闭合属性、拼出 onerror= 事件。
+     所以：id 只收安全字符，不合规的换成本机生成的；
+     结构不对的（chats 缺 messages、规则超长）当场修掉。 */
+
+  const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+  const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+  // 正则规则的安全上限：条数多了会拖慢每条消息的渲染；
+  // 单条 pattern 限长，是给 (a+)+$ 这类灾难性回溯加的成本上限。
+  const REGEX_RULE_LIMIT = 50;
+  const REGEX_FIND_MAX = 200;
+
+  function sanitizeRegex(d) {
+    const s = d && d.settings;
+    if (!s || !Array.isArray(s.regex)) return;
+    const pick = (v, ok, def) => (ok.indexOf(v) >= 0 ? v : def);
+    s.regex = s.regex
+      .filter((r) => r && typeof r === 'object')
+      .slice(0, REGEX_RULE_LIMIT)
+      .map((r) => ({
+        id: SAFE_ID.test(String(r.id == null ? '' : r.id)) ? String(r.id) : newId('r'),
+        name: r.name == null ? '' : String(r.name).slice(0, 80),
+        find: r.find == null ? '' : String(r.find).slice(0, REGEX_FIND_MAX),
+        replace: r.replace == null ? '' : String(r.replace).slice(0, 2000),
+        mode: pick(r.mode, ['regex', 'literal'], 'literal'),
+        scope: pick(r.scope, ['display', 'prompt', 'both'], 'display'),
+        side: pick(r.side, ['both', 'ai', 'user'], 'both'),
+        enabled: r.enabled !== false,
+        recursive: !!r.recursive,
+      }))
+      .filter((r) => r.find !== '');
+  }
+
+  function sanitizeIds(d) {
+    // 1) 角色 id：不合规的重生成，并记下映射给会话用
+    const remap = {};
+    if (Array.isArray(d.characters)) {
+      d.characters = d.characters
+        .filter((c) => c && typeof c === 'object')
+        .map((c) => {
+          const old = c.id == null ? '' : String(c.id);
+          if (SAFE_ID.test(old)) { c.id = old; return c; }
+          c.id = newId('c');
+          remap[old] = c.id;
+          return c;
+        });
+    }
+
+    // 2) 会话：key 和 id 都要合规；charId 跟着重映射走
+    const chats = {};
+    const src = (d.chats && typeof d.chats === 'object') ? d.chats : {};
+    for (const k of Object.keys(src)) {
+      const v = src[k];
+      if (!v || typeof v !== 'object') continue;
+      const id = SAFE_ID.test(k) ? k : newId('h');
+      v.id = id;
+      let cid = v.charId == null ? '' : String(v.charId);
+      if (remap[cid]) cid = remap[cid];
+      // 找不到角色的会话首页本来也不画：保留消息，但别让坏 id 进 DOM
+      v.charId = SAFE_ID.test(cid) ? cid : '';
+      chats[id] = v;
+    }
+    d.chats = chats;
+    if (d.activeChat && !chats[d.activeChat]) d.activeChat = null;
+
+    // 3) 消息 / 记忆：类型兜底 + id 收敛
+    for (const ch of Object.values(chats)) {
+      if (!Array.isArray(ch.messages)) ch.messages = [];
+      ch.messages = ch.messages
+        .filter((m) => m && typeof m === 'object')
+        .map((m) => {
+          m.content = m.content == null ? '' : String(m.content);
+          if (m.role !== 'user' && m.role !== 'assistant' && m.role !== 'sys') m.role = 'user';
+          return m;
+        });
+      if (!Array.isArray(ch.memory)) ch.memory = [];
+      ch.memory = ch.memory
+        .filter((m) => m && typeof m === 'object')
+        .map((m) => {
+          const mid = m.id == null ? '' : String(m.id);
+          m.id = SAFE_ID.test(mid) ? mid : newId('m');
+          m.text = m.text == null ? '' : String(m.text);
+          return m;
+        });
+      if (!Number.isFinite(Number(ch.summarizedUpTo))) ch.summarizedUpTo = 0;
+    }
+
+    // 4) 后端档案的 id（设置页把它拼进 <option value>）+ 正则规则
+    const s = d.settings;
+    if (s && Array.isArray(s.profiles)) {
+      s.profiles = s.profiles
+        .filter((p) => p && typeof p === 'object')
+        .map((p) => {
+          p.id = SAFE_ID.test(String(p.id == null ? '' : p.id)) ? String(p.id) : newId('p');
+          return p;
+        });
+    }
+    sanitizeRegex(d);
+  }
+
+  /**
+   * 世界书兜底：旧数据、导入的外部数据都可能缺字段或类型不对。
+   * 只补齐不改写，保证 engine 那边拿到的每条都有 keys/content/order。
+   */
+  function normalizeWorldbook(d) {
+    if (!d) return;
+    if (!d.worldbook || typeof d.worldbook !== 'object') d.worldbook = { entries: [] };
+    const wb = d.worldbook;
+    if (!Array.isArray(wb.entries)) wb.entries = [];
+    wb.entries = wb.entries
+      .filter((e) => e && typeof e === 'object')
+      .map((e, i) => ({
+        id: e.id ? String(e.id) : 'w' + i + '-' + Math.random().toString(36).slice(2, 7),
+        title: e.title ? String(e.title) : '未命名',
+        keys: splitKeys(e.keys),
+        secondaryKeys: splitKeys(e.secondaryKeys),
+        position: e.position === 'before_char' ? 'before_char' : 'after_char',
+        content: e.content == null ? '' : String(e.content),
+        enabled: e.enabled !== false,
+        constant: !!e.constant,
+        order: Number.isFinite(Number(e.order)) ? Number(e.order) : i,
+        // 概率：100 一定命中；调低就是每次掷骰，没中就当这条不存在
+        prob: e.prob == null ? 100 : Math.max(0, Math.min(100, Number(e.prob) || 0)),
+      }))
+      .sort((a, b) => a.order - b.order)
+      .map((e, i) => ((e.order = i), e));
+  }
+
   let db = null;
 
   function load() {
@@ -44,7 +232,72 @@
       console.error('加载数据失败', e);
       db = JSON.parse(JSON.stringify(DEFAULTS));
     }
+    normalizeWorldbook(db);
+    migrate(db);
+    runSelfCheck(db);
     return db;
+  }
+
+  /**
+   * 引用完整性自检：只读，不改数据。
+   *
+   * 起因：有一次界面上出现过「角色忽然变 00」，但复现不出来。与其猜，
+   * 不如把「数据里到底有没有对不上的引用」变成可观测的：启动时跑一遍，
+   * 结果挂在 lastCheck 上，设置页能看见，控制台也留一份。
+   * 宁可能用但记录异常，也不要自作主张删用户的数据。
+   */
+  let lastCheck = { ok: true, count: 0, issues: [] };
+
+  function selfCheck(d) {
+    const issues = [];
+    const chars = d.characters || [];
+    const byId = new Map(chars.map((c) => [c.id, c]));
+    const chats = d.chats || {};
+
+    for (const cid of Object.keys(chats)) {
+      const ch = chats[cid];
+      if (!ch || typeof ch !== 'object') { issues.push('会话 ' + cid + ' 结构损坏'); continue; }
+      if (!ch.charId) issues.push('会话 ' + cid + ' 没有角色归属');
+      else if (!byId.has(ch.charId)) issues.push('会话 ' + cid + ' 指向已不存在的角色');
+      if (!Array.isArray(ch.messages)) issues.push('会话 ' + cid + ' 的消息不是数组');
+    }
+    for (const c of chars) {
+      if (!c || !c.id) issues.push('有一个角色没有 id');
+    }
+    if (d.activeChat && !chats[d.activeChat]) issues.push('上次打开的会话已不存在');
+
+    return { ok: issues.length === 0, count: issues.length, issues: issues.slice(0, 8) };
+  }
+
+  function runSelfCheck(d) {
+    try {
+      lastCheck = selfCheck(d);
+      if (!lastCheck.ok) console.warn('[selfcheck] 发现 ' + lastCheck.count + ' 处引用异常：', lastCheck.issues);
+    } catch (e) {
+      lastCheck = { ok: true, count: 0, issues: ['自检本身出错了：' + (e && e.message)] };
+    }
+    return lastCheck;
+  }
+
+  /**
+   * 数据版本迁移。schema 2 起：
+   * - 正则规则补齐 side（作用对象）与 recursive（递归替换）
+   * - settings 补齐 authorNoteEvery / seed / retrievalK
+   * 老数据缺字段一律按默认值补，不丢任何内容。
+   */
+  function migrate(db2) {
+    if ((db2.schema || 1) >= 2) return;
+    const s = db2.settings || (db2.settings = {});
+    if (s.authorNoteEvery == null) s.authorNoteEvery = 0;
+    if (s.seed == null) s.seed = '';
+    if (s.retrievalK == null) s.retrievalK = 8;
+    for (const r of (s.regex || [])) {
+      if (!r) continue;
+      if (r.side == null) r.side = 'both';
+      if (r.recursive == null) r.recursive = false;
+    }
+    db2.schema = 2;
+    try { localStorage.setItem(KEY, JSON.stringify(db2)); } catch (e) {}
   }
 
   let saveTimer = null;
@@ -83,13 +336,18 @@
         id: uid(), name: '新角色', desc: '', first: '',
         example: '', avatar: '', created: Date.now(),
       }, c);
+      ch.avatar = sanitizeAvatar(ch.avatar);
       d.characters.push(ch);
       save();
       return ch;
     },
     updateChar(id, patch) {
       const ch = this.getChar(id);
-      if (ch) { Object.assign(ch, patch); save(); }
+      if (ch) {
+        if (patch && 'avatar' in patch) patch.avatar = sanitizeAvatar(patch.avatar);
+        Object.assign(ch, patch);
+        save();
+      }
       return ch;
     },
     deleteChar(id) {
@@ -127,6 +385,7 @@
       const ch = this.getChar(charId);
       d.chats[id] = {
         charId,
+        title: '',
         messages: ch && ch.first
           ? [{ role: 'assistant', content: ch.first, ts: Date.now() }]
           : [],
@@ -136,6 +395,21 @@
       };
       saveNow();
       return id;
+    },
+    /** 会话标题：没起名就用角色名 */
+    chatTitle(chatId) {
+      const c = load().chats[chatId];
+      if (!c) return '';
+      if (c.title) return c.title;
+      const ch = this.getChar(c.charId);
+      return ch ? ch.name : '对话';
+    },
+    renameChat(chatId, title) {
+      const c = load().chats[chatId];
+      if (!c) return;
+      c.title = String(title || '').trim().slice(0, 40);
+      c.updated = Date.now();
+      saveNow();
     },
     ensureChat(charId) {
       return this.chatForChar(charId) || this.createChat(charId);
@@ -292,10 +566,57 @@
       return c;
     },
 
+    /**
+     * 从某一处复制一个分支出来。
+     *
+     * 复制式：原会话一个字都不动，新建一份独立的 chat 接着往下聊。
+     * 好处是实现简单、两个分支互不影响；代价是消息重复存一份
+     * （聊天记录本来就只有几十 KB，值得）。
+     */
+    branchChat(chatId, uptoIndex) {
+      const d = load();
+      const src = d.chats[chatId];
+      if (!src) return null;
+      const len = src.messages.length;
+      const upto = Math.max(-1, Math.min(Number(uptoIndex), len - 1));
+      const id = uid();
+      const messages = upto >= 0
+        ? JSON.parse(JSON.stringify(src.messages.slice(0, upto + 1)))
+        : [];
+      d.chats[id] = {
+        charId: src.charId,
+        messages,
+        memory: JSON.parse(JSON.stringify(src.memory || [])),
+        summarizedUpTo: Math.min(src.summarizedUpTo || 0, messages.length),
+        parent: chatId,          // 来源会话，列表里据此标「分支」
+        branchAt: upto,          // 从第几条切出去（原会话下标）
+        created: Date.now(),
+        updated: Date.now(),
+      };
+      saveNow();
+      return id;
+    },
+
+    /** 变量：{{setvar}} 写进来的东西，按会话存 */
+    setChatVars(chatId, vars) {
+      const c = load().chats[chatId];
+      if (!c) return;
+      c.vars = Object.assign({}, vars || {});
+      save();
+    },
+    clearChatVars(chatId) {
+      const c = load().chats[chatId];
+      if (!c) return;
+      c.vars = {};
+      saveNow();
+    },
+
     deleteChat(chatId) {
       const d = load();
+      if (!d.chats[chatId]) return false;
       delete d.chats[chatId];
       saveNow();
+      return true;
     },
     clearMessages(chatId) {
       const c = load().chats[chatId];
@@ -343,14 +664,117 @@
       saveNow();
     },
 
-    // ---- 导入/导出 ----
-    exportAll() { return JSON.stringify(load(), null, 2); },
-    importAll(json) {
-      const obj = JSON.parse(json);
-      db = merge(DEFAULTS, obj);
+    // ---- 世界书 ----
+    /*
+     * 单条内容上限 4000 字、总条数上限 200 条，超了直接返回 { ok:false } 交给 UI 提示。
+     * shortcut: 上限算的是正文长度（标题/触发词不计），要调改这里两个常量。
+     */
+    worldEntries() { return load().worldbook.entries; },
+    /** 新增或更新一条；带 id 视为更新 */
+    saveWorldEntry(input) {
+      const e = input || {};
+      const content = e.content == null ? '' : String(e.content);
+      if (content.length > WORLD_ENTRY_MAX_CHARS) {
+        return { ok: false, msg: '正文太长（上限 ' + WORLD_ENTRY_MAX_CHARS + ' 字）' };
+      }
+      const list = load().worldbook.entries;
+      const title = (e.title || '').trim() || '未命名';
+      if (e.id) {
+        const cur = list.find((x) => x.id === e.id);
+        if (!cur) return { ok: false, msg: '这条已经被删了' };
+        cur.title = title;
+        cur.keys = splitKeys(e.keys);
+        cur.secondaryKeys = splitKeys(e.secondaryKeys);
+        cur.position = e.position === 'before_char' ? 'before_char' : 'after_char';
+        cur.content = content;
+        cur.enabled = e.enabled !== false;
+        cur.constant = !!e.constant;
+      } else {
+        if (list.length >= WORLD_ENTRY_LIMIT) {
+          return { ok: false, msg: '最多只能有 ' + WORLD_ENTRY_LIMIT + ' 条' };
+        }
+        list.push({
+          id: 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          title,
+          keys: splitKeys(e.keys),
+          secondaryKeys: splitKeys(e.secondaryKeys),
+          position: e.position === 'before_char' ? 'before_char' : 'after_char',
+          content,
+          enabled: e.enabled !== false,
+          constant: !!e.constant,
+          order: list.length,
+        });
+      }
+      saveNow();
+      return { ok: true };
+    },
+    deleteWorldEntry(id) {
+      const wb = load().worldbook;
+      wb.entries = wb.entries.filter((x) => x.id !== id).map((x, i) => ((x.order = i), x));
       saveNow();
     },
+    /** 排序：dir = -1 上移 / 1 下移，撞到头就原样返回 */
+    moveWorldEntry(id, dir) {
+      const list = load().worldbook.entries;
+      const i = list.findIndex((x) => x.id === id);
+      const j = i + (dir < 0 ? -1 : 1);
+      if (i < 0 || j < 0 || j >= list.length) return false;
+      const t = list[i];
+      list[i] = list[j];
+      list[j] = t;
+      list.forEach((x, k) => (x.order = k));
+      saveNow();
+      return true;
+    },
+
+    // ---- 导入/导出 ----
+    /**
+     * 导出备份。
+     * Key 不进备份：备份是拿来发给别人/传到网盘的，带上 Key 等于把额度送人。
+     * 想换机继续用，把 Key 单独抄过去（或者用「后端」里存一组再手填）。
+     */
+    exportAll() {
+      const d = JSON.parse(JSON.stringify(load()));
+      if (d.settings) {
+        d.settings.apiKey = '';
+        if (Array.isArray(d.settings.profiles)) {
+          for (const p of d.settings.profiles) if (p && typeof p === 'object') p.apiKey = '';
+        }
+      }
+      return JSON.stringify(d, null, 2);
+    },
+    importAll(json) {
+      if (typeof json !== 'string' || json.length > 40 * 1024 * 1024) {
+        throw new Error('备份文件太大或不是文本');
+      }
+      // 备份是外部文件：解析时直接丢掉 __proto__ / constructor / prototype，
+      // 免得一份构造出来的 JSON 改掉全局对象的原型（原型污染）。
+      const obj = JSON.parse(json, (k, v) =>
+        (k === '__proto__' || k === 'constructor' || k === 'prototype') ? undefined : v);
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+        throw new Error('备份格式不对');
+      }
+      const next = merge(DEFAULTS, obj);
+      normalizeWorldbook(next); // 老备份没有世界书 / 字段不全，这里补上
+      sanitizeCharacters(next); // 头像只留合法的 data:image
+      sanitizeIds(next);        // id/消息/规则的形状与安全字符
+      // 先落盘再换内存里的 db：写不进去（存储满）就整单失败，
+      // 不会出现「内存里是新数据、磁盘里是旧数据」的半截状态。
+      try {
+        localStorage.setItem(KEY, JSON.stringify(next));
+      } catch (e) {
+        throw new Error('手机存储空间不足，导入没有生效：' + (e && e.message ? e.message : e));
+      }
+      if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+      db = next;
+      runSelfCheck(db);
+    },
     resetAll() { db = JSON.parse(JSON.stringify(DEFAULTS)); saveNow(); },
+    sanitizeAvatar,
+    /** 最近一次自检结果（只读快照） */
+    get lastCheck() { return lastCheck; },
+    /** 手动再跑一次自检，返回最新结果 */
+    check() { return runSelfCheck(load()); },
   };
 
   window.Store = Store;
