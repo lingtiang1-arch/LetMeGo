@@ -1,6 +1,8 @@
 package com.whale.aitavern;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -209,6 +211,15 @@ public class MainActivity extends Activity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri u = request.getUrl();
+                String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+                // blob: / data: 必须放行（返回 null = 交回 WebView 自己处理）。
+                //
+                // 为什么：页面把用户选的图片 URL.createObjectURL(file) 转成
+                // blob:https://appassets.androidplatform.net/xxxx 再交给 <img>。
+                // 这个 blob 的 host 恰好也是 APP_HOST，于是曾走到下面的 serveAsset，
+                // 而 blob 不是 assets 里的文件 → 404 → img.onerror →「图片读取失败」。
+                // 换头像和导入角色卡封面都栽在这里。
+                if (scheme.equals("blob") || scheme.equals("data")) return null;
                 if (APP_HOST.equals(u.getHost())) {
                     return serveAsset(u.getPath());
                 }
@@ -260,6 +271,44 @@ public class MainActivity extends Activity {
                     filePickerCallback = null;
                     return false;
                 }
+            }
+
+            /*
+             * 页面里的 confirm() / alert() 必须在这里接住。
+             *
+             * 不实现这两个回调时，WebChromeClient 的默认实现直接返回 false 且**不弹任何框**，
+             * 于是 JS 的 confirm() 永远等于「用户点了取消」。表现就是一堆操作点下去没反应：
+             *   - 导入数据备份：`if (!confirm('导入会覆盖当前所有数据。继续？')) return;` → 永远 return
+             *   - 删角色 / 删世界书条目 / 删正则 / 清空聊天：全部静默取消
+             *   - store.js 里那个 alert('保存失败…') 也不会显示
+             */
+            @Override
+            public boolean onJsAlert(WebView v, String url, String message,
+                                     final android.webkit.JsResult result) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setMessage(message)
+                        .setPositiveButton("知道了", new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int w) { result.confirm(); }
+                        })
+                        .setCancelable(false)
+                        .show();
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView v, String url, String message,
+                                      final android.webkit.JsResult result) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setMessage(message)
+                        .setPositiveButton("确定", new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int w) { result.confirm(); }
+                        })
+                        .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int w) { result.cancel(); }
+                        })
+                        .setCancelable(false)
+                        .show();
+                return true;
             }
         });
 

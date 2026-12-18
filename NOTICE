@@ -26,3 +26,15 @@ Saira 字体
 
 Android Gradle Plugin / Gradle
   归各自的版权持有人所有，仅作为构建工具使用，不随本项目的源码分发。
+
+---
+<br>
+
+插件机制说明
+------------
+
+`app/js/plugin.js` 的清单字段命名、能力名（`capability`）、钩子分层思路参考了
+QQ Agent 的插件体系结构。实现代码为独立编写，未复制其源代码。
+QQ Agent 的授权条款与本项目（GPL-3.0）不同，因此不包含其任何代码或二进制产物；
+`tools/migrate_qqa_plugin.mjs` 仅按公开的清单格式做字段对照，
+迁移结果需要使用者自行确认在 QQ Agent 侧的授权许可。

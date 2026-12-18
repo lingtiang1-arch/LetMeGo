@@ -1,74 +1,67 @@
-# 打正式包的脚本（Windows / PowerShell）。
+﻿# 在 Windows PowerShell 下构建本地版 release APK。
 #
-# 为什么不在本目录直接 gradle：
-#   aapt2 在某些路径下打不开 intermediates\...\stableIds.txt（报 "数据无效 (13)"），
-#   每次改版本号 / 清缓存都会在这里失败。把工程复制到另一个目录里构建就正常。
-#
-# 用法：
-#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_release.ps1
-#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_release.ps1 -Flavor cloud
-#   $env:LMG_SERVER='https://你的云版服务器'; powershell -File tools\build_release.ps1 -Flavor cloud
-#
-# 依赖（按需用环境变量覆盖）：
-#   ANDROID_HOME / ANDROID_SDK_ROOT  Android SDK 路径
-#   JAVA_HOME                        JDK 17+ 路径（不设就用 PATH 里的 java）
-#   GRADLE_USER_HOME                 Gradle 缓存目录（默认用户目录下的 .gradle）
-#   LMG_WORK                         临时构建目录（默认系统 temp\lmgo-build）
-param(
-  [ValidateSet('both', 'cloud', 'local')]
-  [string]$Flavor = 'both'
-)
-
+# 环境要求：JDK 17+（已设置 JAVA_HOME 或用 PATH 里的 java）、Android SDK（ANDROID_HOME）。
+# 可选：LMG_WORK（构建工作目录，默认 %TEMP%\lmgo-build）、GRADLE_USER_HOME。
+# 正式签名（可选，keystore 放在 android/keystore/release.keystore）：
+#   KEY_ALIAS=<alias>  KEYSTORE_PASSWORD=<store password>  KEY_PASSWORD=<key password>
+# 不提供 keystore 时 build.gradle 会拒绝打 release；debug 构建不需要这些。
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { '' }
 if (-not $sdk) { throw '请先设置 ANDROID_HOME（Android SDK 路径）' }
-if (-not (Test-Path $sdk)) { throw "ANDROID_HOME 不存在：$sdk" }
-
+if (-not (Test-Path -LiteralPath $sdk)) { throw ('ANDROID_HOME 不存在：' + $sdk) }
 $work = if ($env:LMG_WORK) { $env:LMG_WORK } else { Join-Path $env:TEMP 'lmgo-build' }
 if (-not $env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME = Join-Path $env:USERPROFILE '.gradle' }
-
+$env:LMG_WORK = $work
 $env:ANDROID_HOME = $sdk
 $env:ANDROID_SDK_ROOT = $sdk
 
 Write-Host 'sync sources to the build dir ...' -ForegroundColor Cyan
-if (Test-Path $work) { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
-robocopy $repo $work /MIR /XD build .git .gradle /XF *.apk /NFL /NDL /NJH /NJS /NP | Out-Null
+$global:LASTEXITCODE = 0
+& (Join-Path $PSScriptRoot 'sync_work.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'sync failed' }
 
-# 写本机 SDK 路径（这个文件不进版本库）
 $sdkProp = 'sdk.dir=' + ($sdk -replace '\\', '\\')
 [System.IO.File]::WriteAllText(
-  (Join-Path $work 'android\local.properties'),
-  $sdkProp,
-  (New-Object System.Text.UTF8Encoding($false))
+    (Join-Path $work 'android\local.properties'),
+    $sdkProp,
+    (New-Object System.Text.UTF8Encoding($false))
 )
 
 $and = Join-Path $work 'android'
-$tasks = @()
-if ($Flavor -ne 'local') { $tasks += 'assembleCloudRelease' }
-if ($Flavor -ne 'cloud') { $tasks += 'assembleLocalRelease' }
+$tasks = @('assembleLocalRelease')
+if ($env:KEY_ALIAS) { $tasks += ('-PkeyAlias=' + $env:KEY_ALIAS) }
+if ($env:KEYSTORE_PASSWORD) { $tasks += ('-PstorePassword=' + $env:KEYSTORE_PASSWORD) }
+if ($env:KEY_PASSWORD) { $tasks += ('-PkeyPassword=' + $env:KEY_PASSWORD) }
 
-Write-Host ('gradle ' + ($tasks -join ' ')) -ForegroundColor Cyan
+# 口令不能进日志。
+$shownTasks = $tasks | ForEach-Object {
+    if ($_ -like '-PstorePassword=*') { '-PstorePassword=***' }
+    elseif ($_ -like '-PkeyPassword=*') { '-PkeyPassword=***' }
+    else { $_ }
+}
+Write-Host ('gradle ' + ($shownTasks -join ' ')) -ForegroundColor Cyan
 Push-Location $and
+$oldEAP = $ErrorActionPreference
 try {
-  & .\gradlew.bat @tasks --no-daemon --console=plain
-  if ($LASTEXITCODE -ne 0) { throw 'gradle failed' }
+    # Windows PowerShell 5.1 会把原生 exe 的 stderr（Gradle 的进度/警告）当成错误，
+    # EAP=Stop 时可能提前终止。这里临时改为 Continue，并以退出码为准。
+    $ErrorActionPreference = 'Continue'
+    & .\gradlew.bat @tasks --no-daemon --console=plain
+    $gradleExit = $LASTEXITCODE
 } finally {
-  Pop-Location
+    $ErrorActionPreference = $oldEAP
+    Pop-Location
 }
+if ($gradleExit -ne 0) { throw ('gradle failed: exit ' + $gradleExit) }
 
-foreach ($f in @('cloud', 'local')) {
-  $apkName = 'app-' + $f + '-release.apk'
-  $src = Join-Path $work ('android\app\build\outputs\apk\' + $f + '\release\' + $apkName)
-  if (Test-Path $src) {
-    $dstDir = Join-Path $repo ('android\app\build\outputs\apk\' + $f + '\release')
-    New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
-    Copy-Item $src (Join-Path $dstDir $apkName) -Force
-    $kb = [math]::Round((Get-Item $src).Length / 1KB, 1)
-    Write-Host ('  ' + $apkName + '  ' + $kb + ' KB') -ForegroundColor Green
-  }
-}
-
-Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+$apkName = 'app-local-release.apk'
+$src = Join-Path $work ('android\app\build\outputs\apk\local\release\' + $apkName)
+if (-not (Test-Path -LiteralPath $src)) { throw ('没找到产物：' + $src) }
+$dstDir = Join-Path $repo 'android\app\build\outputs\apk\local\release'
+New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
+$dst = Join-Path $dstDir $apkName
+Copy-Item -LiteralPath $src -Destination $dst -Force
+Write-Host ('  ' + $apkName + '  ' + [math]::Round((Get-Item -LiteralPath $src).Length / 1KB, 1) + ' KB') -ForegroundColor Green
 Write-Host 'done' -ForegroundColor Green

@@ -216,23 +216,38 @@
     };
   }
 
-  /** 把图片文件转成 dataURL 供头像用 */
+  /**
+   * 把图片文件转成 dataURL 供头像用。返回 Promise<dataURL>（缩放后转 jpeg）。
+   *
+   * 为什么不用 URL.createObjectURL：APK 里页面挂在自造的 https 源上，
+   * 原生层会拦子资源请求，blob: 会被当成 assets 路径去读而 404，
+   * 表现就是选完图立刻「图片读取失败」。FileReader 直接把字节读成 dataURL，
+   * 全程不产生网络/子资源请求，WebView 之外（普通浏览器）行为也一致。
+   */
   function fileToDataUrl(file, maxSize = 320) {
     return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
-        const w = Math.round(img.width * scale);
-        const h = Math.round(img.height * scale);
-        const cv = document.createElement('canvas');
-        cv.width = w; cv.height = h;
-        cv.getContext('2d').drawImage(img, 0, 0, w, h);
-        URL.revokeObjectURL(url);
-        resolve(cv.toDataURL('image/jpeg', 0.86));
+      if (!file) { reject(new Error('没有选中文件')); return; }
+      const fr = new FileReader();
+      fr.onerror = () => reject(new Error('图片读取失败'));
+      fr.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+            const w = Math.round(img.width * scale) || 1;
+            const h = Math.round(img.height * scale) || 1;
+            const cv = document.createElement('canvas');
+            cv.width = w; cv.height = h;
+            cv.getContext('2d').drawImage(img, 0, 0, w, h);
+            resolve(cv.toDataURL('image/jpeg', 0.86));
+          } catch (e) {
+            reject(new Error('图片读取失败'));
+          }
+        };
+        img.onerror = () => reject(new Error('图片读取失败'));
+        img.src = String(fr.result || '');
       };
-      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片读取失败')); };
-      img.src = url;
+      fr.readAsDataURL(file);
     });
   }
 

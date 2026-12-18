@@ -39,7 +39,7 @@
     worldbook: { entries: [] },
     chats: {},     // chatId -> { charId, messages: [], memory: [], summarizedUpTo: 0 }
     activeChat: null,
-    schema: 2,
+    schema: 3,
   };
 
   // 深合并默认值，防止旧版本缺字段
@@ -283,20 +283,28 @@
    * 数据版本迁移。schema 2 起：
    * - 正则规则补齐 side（作用对象）与 recursive（递归替换）
    * - settings 补齐 authorNoteEvery / seed / retrievalK
+   * schema 3 起：
+   * - 插件开关与配置单独存在 whale_tavern_plugins_v1，这里只把版本号抬上去，
+   *   并保证 settings.plugins（内置插件清单快照）是个对象，方便导出备份带出去。
    * 老数据缺字段一律按默认值补，不丢任何内容。
    */
   function migrate(db2) {
-    if ((db2.schema || 1) >= 2) return;
-    const s = db2.settings || (db2.settings = {});
-    if (s.authorNoteEvery == null) s.authorNoteEvery = 0;
-    if (s.seed == null) s.seed = '';
-    if (s.retrievalK == null) s.retrievalK = 8;
-    for (const r of (s.regex || [])) {
-      if (!r) continue;
-      if (r.side == null) r.side = 'both';
-      if (r.recursive == null) r.recursive = false;
+    if ((db2.schema || 1) >= 3) return;
+    if ((db2.schema || 1) < 2) {
+      const s = db2.settings || (db2.settings = {});
+      if (s.authorNoteEvery == null) s.authorNoteEvery = 0;
+      if (s.seed == null) s.seed = '';
+      if (s.retrievalK == null) s.retrievalK = 8;
+      for (const r of (s.regex || [])) {
+        if (!r) continue;
+        if (r.side == null) r.side = 'both';
+        if (r.recursive == null) r.recursive = false;
+      }
+      db2.schema = 2;
     }
-    db2.schema = 2;
+    const s2 = db2.settings || (db2.settings = {});
+    if (!s2.plugins || typeof s2.plugins !== 'object') s2.plugins = {};
+    db2.schema = 3;
     try { localStorage.setItem(KEY, JSON.stringify(db2)); } catch (e) {}
   }
 
@@ -417,7 +425,21 @@
     addMessage(chatId, msg) {
       const c = load().chats[chatId];
       if (!c) return;
-      c.messages.push(Object.assign({ ts: Date.now() }, msg));
+      let m = Object.assign({ ts: Date.now() }, msg);
+      // 插件钩子 message.beforeSave：落盘前让插件看一眼消息内容。
+      // 返回 { content } 就改写正文，返回 null 就是拦下这条不存；抛错按原样存。
+      if (window.Plugins && Plugins.active) {
+        try {
+          const out = Plugins.invokeSync('message.beforeSave', {
+            role: m.role, content: m.content, chatId: chatId, chat: c,
+          });
+          if (out === null) return;
+          if (out && typeof out.content === 'string') m = Object.assign(m, { content: out.content });
+        } catch (e) {
+          if (Plugins.log) Plugins.log('error', 'message.beforeSave 钩子异常：' + (e && e.message));
+        }
+      }
+      c.messages.push(m);
       c.updated = Date.now();
       save();
     },

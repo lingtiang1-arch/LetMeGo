@@ -112,6 +112,19 @@
         } catch (e) { /* 配置失败不影响本地功能 */ }
       }
 
+      // 插件运行时：读内置清单 + 上次保存的启用状态/配置，把插件装起来。
+      // 异步是给「运行时求值插件源码」留的余地；失败不影响启动（boot 内部全 try/catch）。
+      if (window.Plugins && Plugins.boot) {
+        Plugins.boot().then(() => {
+          // 装完重画一次插件面板（首页没有面板，这里只是兜底）
+          if (UI.currentChat) {
+            try { UI.renderPluginPanels(UI.currentChat, UI.currentChar); } catch (e) {}
+          }
+        }).catch((e) => {
+          if (Plugins.log) Plugins.log('error', '插件启动失败：' + (e && e.message));
+        });
+      }
+
       UI.fillSettings();
       UI.go('home');
       refreshBackupHint();
@@ -983,6 +996,120 @@
       UI.renderMemory(chat);
       UI.go('mem', '记忆库');
     },
+
+    /* ================= 插件 ================= */
+    /**
+     * 打开插件页。进来先重画列表（启停状态、错误原因都在这里看），
+     * 再顺手扫一遍内置插件目录 —— 用户可能刚往 app/plugins 放了个新包。
+     */
+    openPlugins() {
+      if (!window.Plugins) { UI.toast('插件运行时没加载'); return; }
+      UI.renderPlugins();
+      UI.go('plugin', '插件');
+      // 扫描是异步的，扫完再画一次；失败无所谓，内置目录是可选功能
+      try {
+        const p = Plugins.scanBuiltin && Plugins.scanBuiltin();
+        if (p && p.then) {
+          p.then(() => {
+            if (UI.screen === 'plugin') UI.renderPlugins();
+            UI.fillPluginSummary();
+          }).catch(() => {});
+        }
+      } catch (e) { /* 扫描失败不影响已有插件 */ }
+    },
+
+    /**
+     * 插件列表的点击分发。
+     *
+     * 列表里三件事都靠 data-* 属性认领（见 ui.js 的 renderPlugins）：
+     *   [data-plug-toggle]  开关（input.sw）
+     *   [data-plug-cfg]     卡片主体，点开配置弹层
+     *   [data-plug-del]     右上角 ×，卸载
+     * 插件 id 挂在最近的 [data-plug] 上，别用 e.target 自己猜层级 ——
+     * 开关点中的是 input，× 点中的是 button，都不是卡片本身。
+     *
+     * 任何一步失败都要 toast 出原因。以前这个函数根本不存在，
+     * onclick 里抛的异常被事件回调吞掉，界面上只看到滑块变黄、状态没变。
+     */
+    handlePluginAction(e) {
+      const P = window.Plugins;
+      if (!P) { UI.toast('插件运行时没加载'); return; }
+
+      const hit = e.target.closest('[data-plug-toggle],[data-plug-cfg],[data-plug-del]');
+      if (!hit) return;
+      const row = hit.closest('[data-plug]');
+      const id = row ? row.dataset.plug : '';
+      if (!id) return;
+
+      let desc = null;
+      try { desc = P.describe(id); } catch (_) { desc = null; }
+      if (!desc) { UI.toast('找不到插件 ' + id + '，列表可能过期了'); UI.renderPlugins(); return; }
+
+      // —— 卸载 ——
+      if (hit.hasAttribute('data-plug-del')) {
+        UI.confirmDanger({
+          eyebrow: 'UNINSTALL',
+          title: '卸载 ' + desc.name + '？',
+          text: desc.source === 'builtin'
+            ? '这是内置插件，卸载后会从列表里消失；重新打开插件页会再扫出来，等于关过一次又开回来。'
+            : '插件包和它自己存的数据都会被删掉，删了就找不回来。想先留一手就只是关掉开关。',
+          okText: '卸载',
+          solid: desc.source !== 'builtin',
+          onOk: () => {
+            let ok = false;
+            try { ok = P.uninstall(id); } catch (err) { UI.toast('卸载失败：' + ((err && err.message) || err), 4000); }
+            if (!ok) { UI.toast('卸载失败：插件不存在或已被移除'); }
+            UI.renderPlugins();
+            UI.fillPluginSummary();
+            if (ok) UI.toast('已卸载 ' + desc.name);
+          },
+        });
+        return;
+      }
+
+      // —— 配置 ——
+      if (hit.hasAttribute('data-plug-cfg')) {
+        UI.pluginConfigSheet(desc);
+        return;
+      }
+
+      // —— 开关 ——
+      if (hit.hasAttribute('data-plug-toggle')) {
+        const on = !!hit.checked;
+        let ok = false;
+        let why = '';
+        try {
+          ok = P.setEnabled(id, on);
+        } catch (err) {
+          why = (err && err.message) || String(err);
+        }
+        if (!ok) {
+          // 开关已经被浏览器翻过去了，回滚显示，否则界面状态和真实状态对不上
+          hit.checked = !on;
+          const fresh = (() => { try { return P.describe(id); } catch (_) { return null; } })();
+          const r = fresh && fresh.reason ? fresh.reason : (why || '原因不明');
+          UI.toast((on ? '没能启用：' : '没能停用：') + r, 4000);
+        }
+        UI.renderPlugins();
+        UI.fillPluginSummary();
+        if (ok) UI.toast(on ? desc.name + ' 已启用' : desc.name + ' 已停用');
+      }
+    },
+
+    /** 装一个插件包（.zip）。只有 stored 模式的 zip 能装，见 plugin.js 的说明。 */
+    installPluginZip(file) {
+      if (!window.Plugins) return;
+      UI.toast('正在解包…', 1500);
+      Plugins.installFromZip(file, (res) => {
+        if (!res || !res.ok) {
+          UI.toast((res && res.error) || '装包失败', 4000);
+          UI.renderPlugins();
+          return;
+        }
+        UI.toast(res.message || '装好了', 3000);
+        UI.renderPlugins();
+      });
+    },
   };
 
   /* ================= 事件绑定 ================= */
@@ -997,6 +1124,10 @@
         // 从菜单进来就回首页，从设置进来就回设置
         if (UI.worldFrom === 'home') UI.go('home', 'Let Me Go');
         else UI.go('set', '设置');
+      }
+      else if (UI.screen === 'plugin') {
+        // 插件页只从设置页进来，返回也回设置
+        UI.go('set', '设置');
       }
       else UI.go('home');
     };
@@ -1209,6 +1340,37 @@
 
     // 设置页
     $('btnSaveSet').onclick = () => App.saveSettings();
+    // 插件页
+    const bPlug = $('btnPlugins');
+    if (bPlug) bPlug.onclick = () => App.openPlugins();
+    const bInst = $('btnPlugInstall');
+    if (bInst) bInst.onclick = () => $('filePluginZip').click();
+    const fZip = $('filePluginZip');
+    if (fZip) {
+      fZip.onchange = (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (f) App.installPluginZip(f);
+        e.target.value = '';
+      };
+    }
+    const bClearLog = $('btnPlugClearLog');
+    if (bClearLog) bClearLog.onclick = () => {
+      if (window.Plugins && Plugins.clearLogs) Plugins.clearLogs();
+      UI.renderPluginLog();
+    };
+    const bPluginList = $('pluginList');
+    if (bPluginList) {
+      // 开关走 change（点 label / 键盘空格都会触发，且 checked 已是新值），
+      // 配置与卸载走 click。两者都落到同一个分发函数上。
+      bPluginList.addEventListener('change', (e) => App.handlePluginAction(e));
+      bPluginList.addEventListener('click', (e) => App.handlePluginAction(e));
+      bPluginList.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        if (!e.target.closest('[data-plug-cfg]')) return;
+        e.preventDefault();
+        App.handlePluginAction(e);
+      });
+    }
     $('btnHighRefresh').onclick = () => App.applyHighRefresh();
     // 主题切换：深色 / 浅色（EFTheme 定义在 index.html 头部脚本）
     const themeBtns = document.querySelectorAll('#themeSeg [data-theme-opt]');

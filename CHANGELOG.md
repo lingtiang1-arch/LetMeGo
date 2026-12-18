@@ -2,46 +2,6 @@
 
 版本号跟 APK 的 versionName 对齐，每发一版打一个 tag。
 
-## v1.28 — 2026-12-12
-
-- 首页加「7 天没导出」提醒条（`// BACKUP`）：有数据且超过 7 天没导出才出现，导出成功后立刻消失
-- 设置页新增「数据」区：上次导出时间（今天 / 昨天 / N 天前 / 从未）、立即导出、数据自检结果
-- `Store.selfCheck()`：只读检查会话指向、消息结构、角色 id 这类引用异常；结果记在控制台，不阻塞启动、不改数据
-- 导出把「上次导出时间」也续上，重启后仍能算过期
-- 移除云版 flavor：`assembleCloudRelease` 不再存在，仓库只发布本地版（对本地版 APK 零字节影响，已实测重编产物哈希不变）
-
-## v1.27 — 2026-12-12
-
-- 世界书 / 记忆库页首行与标题分隔线之间留出间距
-- 空状态文案按 tab 区分（书架说「还没有角色」，对话说「还没有对话」）
-
-## v1.26 — 2026-12-12
-
-- Android 15 强制边到边：WebView 按 system insets 自己补 padding，状态栏不再压住标题栏
-- 空状态容器改成流式布局，不再把统计看板顶掉
-
-## v1.25 — 2026-12-12
-
-- 角色卡长按不再触发系统文本选择（选中态只留给对话框正文）
-- 导入体积上限 40 MB、坏备份不再白屏（缺 messages 的会话当空会话处理）
-- 迁移演练：导出 → 卸载 → 重装 → 导入，角色 / 会话 / 记忆 / 正则 / 后端档案逐项核对
-
-## v1.24 — 2026-12-12
-
-二次硬化，全部在设备上验过：
-
-- 属性注入 XSS：`data-char` / `data-chat` / `data-mem` / `data-rx*` 一律转义，导入的 id 收敛成安全字符集
-- 导出不含 API Key（`settings.apiKey`、`profiles[].apiKey` 清空），换机需要重填
-- 坏备份不白屏：`messages` 非数组按空处理，导入先写盘成功再切换内存库（写失败会回滚并提示）
-- CSP 收紧到 `script-src 'self'`，主题内联脚本挪到 `app/js/theme.js`
-- 原生桥拦截公网 http（只放行局域网 http，避免明文 Key 外发），并允许取消请求
-- 删掉一直没接通的「检查更新」按钮与死代码
-- 正则导入限长（单条 find ≤ 200、replace ≤ 2000、最多 50 条），防 ReDoS
-
-## v1.23 — 2026-12-12
-
-- 版本号更正：上一版误标成 1.6.5，实际应为 1.23（内容与 1.22 的安全修复一致）
-
 ## v1.7 — 2026-12-12
 
 - 界面换成终末地工业风（浅色 / 深色两套，跟随系统）
@@ -178,3 +138,113 @@
 - 递归正则只有 8 轮上限、没有体积上限：b → abab 这种会指数增长（实测 2 字变 512 字），
   白吃上下文预算 → 加「原文 4 倍 + 500 字」封顶
 - 产物：云版 / 本地版 1021.6 KB
+ 
+## v1.23 — 2026-12-12
+
+- 版本号更正：上一版误标成 1.6.5，实际应为 1.23（内容与 1.22 的安全修复一致）
+
+## v1.24 — 2026-12-12
+
+二次硬化，全部在设备上验过：
+
+- 属性注入 XSS：`data-char` / `data-chat` / `data-mem` / `data-rx*` 一律转义，导入的 id 收敛成安全字符集
+- 导出不含 API Key（`settings.apiKey`、`profiles[].apiKey` 清空），换机需要重填
+- 坏备份不白屏：`messages` 非数组按空处理，导入先写盘成功再切换内存库（写失败会回滚并提示）
+- CSP 收紧到 `script-src 'self'`，主题内联脚本挪到 `app/js/theme.js`
+- 原生桥拦截公网 http（只放行局域网 http，避免明文 Key 外发），并允许取消请求
+- 删掉一直没接通的「检查更新」按钮与死代码
+- 正则导入限长（单条 find ≤ 200、replace ≤ 2000、最多 50 条），防 ReDoS
+
+## v1.25 — 2026-12-12
+
+Android 15（API 35）兼容：
+
+- 修 Android 15 强制边到边后顶栏被状态栏压住：WebView 按 system insets 自己补 padding（只对 SDK_INT >= 35 生效）
+- 长按角色卡不再触发系统文本选择浮层（选中态只留给对话框正文）
+- 导入体积上限 40 MB；修 manifest / build.gradle 被转码破坏的乱码
+
+## v1.26 — 2026-12-12
+
+- 修首页空状态提示卡压住统计看板：空状态容器改成流式布局，`00 角色 / 00 对话 / 00 消息` 完整可见
+
+## v1.27 — 2026-12-12
+
+- 空状态文案按 tab 区分（书架说「还没有角色」，对话说「还没有对话」），不再不随标签切换
+- 提示框不再压住标签栏说明文字；世界书 / 记忆库页首行与标题分隔线之间留出间距
+
+## v1.28 — 2026-12-13
+
+插件机制移植进来（结构参照 QQ Agent 的插件体系，代码为本项目重写）：
+
+- 新增插件内核 `app/js/plugin.js`：清单校验、五个生命周期钩子、插件隔离与超时（800ms）、
+  能力声明、配置 schema、启动日志；开关插件后下一帧生效，关掉就彻底摘除
+- 五个钩子接进主流程：`prompt.sections`（拼上下文）、`llm.request`（改请求体）、
+  `stream.chunk`（改流式文字）、`message.beforeSave`（拦截入库）、`ui.panel`（往聊天页插面板）
+- 设置页新增「插件管理」：列出内置与已装插件、启停开关、按 schema 渲染配置表单、
+  卸载（二次确认）、安装 zip、查看运行日志；底部写明两条风险
+- 内置两个示例插件：`hello-panel`（往聊天页塞卡片）、`prompt-inject`（注入提示词）
+- 基于 `'unsafe-eval'` 执行插件源码——这是知情取舍，写进了插件页和文档
+- 新增 `tools/migrate_qqa_plugin.mjs`：把 QQ Agent 插件包转成清单骨架，迁不了的逐条报出来
+- 新增 `tools/test_plugin.mjs`（30 项断言）与 `tools/check_apk_assets.mjs`（查 APK 是否漏文件）
+- 修：`syncWeb` 同步目录不完整会让 `plugin.js` 和 `plugins/` 漏打进包
+- 产物：本地版 1050.4 KB（云版已在 1.28 移除）
+
+## v1.29 — 2026-12-13
+
+真机验收发现的 UI 分发层缺口，运行时其实一直是好的：
+
+- 修：`App.handlePluginAction` 从没定义过，插件页的开关/配置/卸载三个按钮点了全无声响
+  （开关滑块变黄但状态文字不动、配置弹层不出、卸载无反应）
+- 修：`renderPluginPanels` 把 `collect()` 的包装对象 `{pluginId, priority, value}` 直接当
+  `{id,title,html}` 用，聊天页面板容器出现了但内容全空 → 取 `.value`
+- 修：设置页插件摘要永远卡在「读取中…」→ 新增 `fillPluginSummary()` 报「N 个插件 · M 个运行中」
+- 修：插件行的 CSS 类名（`.plug-row`/`.pr-*`/`.plug-log`）在样式表里根本不存在，卡片挤成一坨
+- 修：日志时间戳与正文黏在一起（`18:56hello-panel`）→ flex + gap 分隔
+- 修：**重启丢插件** —— `boot()` 只遍历内存里的 `order`，`state.installed` 从未读回 registry，
+  所以 zip 装的插件一关 App 就消失 → 新增 `restoreInstalled()`
+- 修：插件注册后 `state` 是 `pending`、`activationState()` 判定 `usable=false`，
+  形成「要启用必须先可用、要可用必须先启用」的死锁
+- 修：`setEnabled(id,true)` 重开时 `loadPlugin` 见到缓存 `exports` 提前返回，`setup(api)` 不再跑、钩子挂不回来
+- 修：`boot()` 返回同步对象但调用方 `.then()`，`TypeError` 被吞掉，装完重画面板的逻辑永不执行
+- 修：`registerHook` 按函数身份去重，而每次重新求值 `new Function` 都产生新函数对象 →
+  反复开关插件会让钩子重复注册、`stream.chunk` 被调用 N 次 → 改按 `pluginId + hook` 去重
+- 修：`setConfig` 换掉了 `manifest.settings` 的对象引用，插件 `setup` 里存下的 `api.config` 成了孤儿，
+  改完配置插件读到的永远是旧值 → 就地更新
+- 装包支持 deflate：用原生 `DecompressionStream('deflate-raw')`，Windows 右键压缩的包也能装；
+  老 WebView 没有这个 API 时退回 stored-only 并给出可照做的提示
+- 新增 `tools/test_zip.mjs`（21 项）覆盖 stored/deflate/坏包/一层目录
+- 产物：本地版 1052.1 KB
+
+## v1.30 — 2026-12-13
+
+修 `prompt.sections` 的位置 bug：插件注入的内容跑到了系统提示词**最前面**，
+角色设定和【规则】被推到尾部。
+
+- 根因：引擎给骨架段落 `core` 用了 `priority: 100`（最大值）、示例插件用 90，而拼接是**升序**
+  → 数字小的在前，插件 90 就排在 core 100 前面
+- 改：`core` 用 `0`；插件插在 core 之后用正数（`200` = 最后）、之前用负数（`-1`）。
+  注释里明确写清「数字小的在前」，不再留「越大越靠后」这种能反着理解的说法
+- 改：同优先级排序显式带序号，不依赖 `Array.prototype.sort` 的隐式稳定性
+- 修：`prompt-inject` 的 `position` 配置项从来没被读过，「最后（推荐）」和「规则之前」
+  两个选项结果完全一样 → 现在按 `priority: 200 / -1` 真正生效
+- 修：插件配置页 hint 写「附在系统提示词后面」但实际在最前面 → 文案与行为一致
+- 修：配置保存失败也弹「已保存」（`try{}catch{}` 吞掉了异常）→ 失败时提示原因且不关弹层，可重试
+- 改：内置插件的 `×` 按钮置灰并说明「内置插件不能卸载，只能停用」，
+  原先那句「卸载后会再扫出来，等于关过一次又开回来」让人以为按钮坏了
+- 新增 `tools/test_prompt_order.mjs`（18 项）：两种 position 下【角色名】/【规则】/注入内容的相对顺序、
+  两种 position 产出不同字符串、同优先级按装载顺序稳定
+- 产物：本地版 1052.4 KB
+
+## v1.31 — 2026-12-18
+
+修换头像 / 导入角色卡报「图片读取失败」和 WebView 确认框被吞：
+
+- 根因：`MainActivity.shouldInterceptRequest` 只放行 `appassets.androidplatform.net`，其余（包括 `blob:`）一律 403；`cards.js` 的 `fileToDataUrl` 用 `URL.createObjectURL` → `<img src="blob:…">` 的请求也被 403 → `onerror` → 提示「图片读取失败」
+- 修 `MainActivity.java`：`shouldInterceptRequest` 在 host 判断之前放行 `blob:` / `data:`（`return null` 交回 WebView）
+- 修 `cards.js`：`fileToDataUrl` 改用 `FileReader.readAsDataURL`
+- 补 `MainActivity.onJsAlert` / `onJsConfirm` → 原生 AlertDialog：导入备份覆盖确认、清空聊天记录、删除角色等原生 `confirm()` 都能弹出，「取消」不执行、「确定」才执行
+- 真机（MuMu Android 15）复验通过：选图后头像变 + toast「头像已选」；导入 `test_card.png` 新增角色「卡卡西」并显示封面；备份覆盖确认取消不覆盖 / 确定才覆盖；清空聊天记录、删除角色（连带删其会话）取消不动 / 确定生效；删除会话的自定义确认层取消不删 / 「删掉」只删该会话、角色保留
+- 版本号对齐：源码树 `android/app/build.gradle` 改为 `versionCode 31 / versionName "1.31"`
+- 产物：`LetMeGo-1.31-图片与确认框修复.apk`，1,085,046 字节（1059.6 KB），正式签名线（证书 SHA-256 `ED:A9:B5:A8:A2:D8:DC:B6:F3:41:79:3B:33:6A:6A:EF:33:AF:E7:E3:18:89:EF:BD:E4:25:59:26:0E:49:1F:37`），SHA-256 `5349c6f46e1be617d7d5ab80516ea610112e60c4734ece0d09b472525d6fe276`
+- 工程：源码树 `android/keystore/release.keystore` 原本误放的是调试线文件，已从正规备份恢复为正式线 `whale-release.keystore`，并在最终构建后用 apksigner 复核为正式证书；`tools/build_release.ps1`、`tools/sync_work.ps1` 补 UTF-8 BOM 以兼容 PowerShell 5.1，构建脚本日志不再打印 storePassword
+- 工程：最终版 `tools/build_release.ps1` 修正 `LASTEXITCODE` 判定（PS 5.1 会把 Gradle 的 javac 进度警告当成终止错误，导致实际已成功仍以 exit 999 退出），默认使用正式线别名 `whale`；修复后脚本实跑 exit 0 并产出最终交付包（旧中间包 SHA-256 `890e4c99…` 已被取代）

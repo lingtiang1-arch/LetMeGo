@@ -1,0 +1,23 @@
+{
+  "id": "hello-panel",
+  "name": "示例：聊天页小面板",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "category": "utility",
+  "description": "在聊天页底部挂一条自己的信息栏，演示 ui.panel 钩子和 api.storage 的用法。",
+  "author": "Let Me Go",
+  "enabledByDefault": true,
+  "capabilities": [],
+  "requires": [],
+  "settings": {
+    "greeting": "这是一段由插件渲染的内容。"
+  },
+  "configSchema": {
+    "greeting": {
+      "type": "text",
+      "label": "信息栏文字",
+      "placeholder": "随便写点什么",
+      "description": "改完保存，下次进聊天页就换新文字。"
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "id": "prompt-inject",
+  "name": "提示词注入",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "category": "model",
+  "description": "往系统提示词里插一段你自己写的设定。改完点保存，下一句话就生效，不用重启。",
+  "author": "Let Me Go",
+  "enabledByDefault": false,
+  "settings": {
+    "text": "写作时多用具体的动作和对话，少用形容词堆砌。",
+    "position": "end"
+  },
+  "configSchema": {
+    "text": {
+      "type": "textarea",
+      "label": "附加设定",
+      "description": "每次生成都会带进系统提示词，位置由下面「插在哪」决定。",
+      "placeholder": "例如：保持第三人称过去时"
+    },
+    "position": {
+      "type": "select",
+      "label": "插在哪",
+      "description": "「最后」= 排在规则之后（推荐）；「规则之前」= 排在角色设定和规则之前，优先级比角色本身还高。",
+      "options": [
+        { "value": "end", "label": "最后（推荐）" },
+        { "value": "beforeRules", "label": "规则之前" }
+      ]
+    }
+  }
+}

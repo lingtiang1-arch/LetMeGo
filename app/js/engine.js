@@ -477,7 +477,53 @@ function buildSystemPrompt(char, userName, userPersona, memory, worldBefore, wor
     }
 
     // 设定/示例/记忆里可能写了 {{char}} {{user}}，统一替换成真实名字
-    return replaceMacros(parts.join('\n'), char.name, userName);
+    let promptText = replaceMacros(parts.join('\n'), char.name, userName);
+
+    // 插件钩子 prompt.sections：插件可以往系统提示词里插自己的段落。
+    // 无插件时 Plugins.active 为 false，这里是纯判断直接直通，开销可忽略。
+    //
+    // priority 语义：**数字小的在前，数字大的在后**（升序拼接）。
+    //   core 用 0 —— 角色设定、对话对象、记忆、世界书、规则全在这一段里，
+    //   它必须是骨架，不能被插件挤到后面去。
+    //   插件插在 core 之后的用正数（如 200 = 最后），插在 core 之前的用负数（如 -1）。
+    //   早先 core 写的是 100（当时以为"越大越靠后"意味着 core 压得住插件），
+    //   结果插件 90 排在 core 前面，整段角色设定被推到尾部 —— 1.29 的真机上就是这个表现。
+    //
+    // 同 priority 时按注册顺序稳定：显式带 _seq，不依赖 Array.sort 的隐式稳定性。
+    try {
+      if (window.Plugins && Plugins.active && Plugins.invokeSync) {
+        const CORE_PRIORITY = 0;
+        const payload = {
+          char: char,
+          user: { name: userName, persona: userPersona || '' },
+          memory: Array.isArray(memory) ? memory.slice() : [],
+          sections: [{ id: 'core', text: promptText, priority: CORE_PRIORITY }],
+          base: promptText,
+        };
+        const out = Plugins.invokeSync('prompt.sections', payload);
+        if (out && Array.isArray(out.sections) && out.sections.length) {
+          const sections = out.sections
+            .filter(s => s && typeof s.text === 'string' && s.text.trim())
+            .map((s, i) => ({ s, i }))
+            .sort((a, b) => {
+              const pa = Number(a.s.priority);
+              const pb = Number(b.s.priority);
+              const da = isFinite(pa) ? pa : 50;
+              const db = isFinite(pb) ? pb : 50;
+              if (da !== db) return da - db;
+              return a.i - b.i;             // 同 priority：按到达顺序，稳定
+            })
+            .map(x => x.s);
+          if (sections.length) {
+            promptText = sections.map(s => s.text).join('\n\n');
+          }
+        }
+      }
+    } catch (e) {
+      // 插件炸了绝不能影响正常聊天：吞掉，用原始提示词
+      if (window.Plugins && Plugins.log) Plugins.log('error', 'prompt.sections 钩子异常：' + (e && e.message));
+    }
+    return promptText;
   }
 
   /*
@@ -624,7 +670,7 @@ function buildSystemPrompt(char, userName, userPersona, memory, worldBefore, wor
 
     const messages = buildMessages(chat, char);
 
-    const body = Object.assign({
+    let body = Object.assign({
       model: s.model || 'deepseek-flash',
       messages,
       temperature: Number(s.temp) || 1.1,
@@ -632,12 +678,38 @@ function buildSystemPrompt(char, userName, userPersona, memory, worldBefore, wor
       stream: true,
     }, samplingParams(s));
 
+    // 插件钩子 llm.request：发出去之前最后一道关口，插件可以改 body（温度、stop、加字段）。
+    // 不允许改 messages —— 那是 prompt.sections 的活，改这里容易把上下文搞坏。
+    try {
+      if (window.Plugins && Plugins.active && Plugins.invokeSync) {
+        const out = Plugins.invokeSync('llm.request', { body: body, chat: chat, char: char });
+        if (out && out.body && typeof out.body === 'object') {
+          body = out.body;
+        }
+      }
+    } catch (e) {
+      if (window.Plugins && Plugins.log) Plugins.log('error', 'llm.request 钩子异常：' + (e && e.message));
+    }
+
     currentAbort = new AbortController();
     let full = '';
     let reasoning = '';
     const parser = Net.makeSseParser((t) => {
-      full += t;
-      onDelta(t, full);
+      // 插件钩子 stream.chunk：每来一段就用同步链过一遍（同步才能保证顺序，异步会把流搞乱）。
+      // 插件抛错直接退回原文，不能因为一个插件把回复吞掉。
+      let chunk = t;
+      try {
+        if (window.Plugins && Plugins.active && Plugins.invokeSync) {
+          const out = Plugins.invokeSync('stream.chunk', { text: chunk, full: full });
+          if (out && typeof out.text === 'string') chunk = out.text;
+        }
+      } catch (e) {
+        if (window.Plugins && Plugins.log) Plugins.log('error', 'stream.chunk 钩子异常：' + (e && e.message));
+        chunk = t;
+      }
+      if (!chunk) return;
+      full += chunk;
+      onDelta(chunk, full);
     }, (r) => {
       reasoning += r;
       if (onReason) onReason(r, reasoning);

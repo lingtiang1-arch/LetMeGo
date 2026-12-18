@@ -122,7 +122,7 @@
         ? 'Let Me Go'
         : title;
       // 顶栏眉标：每页一个英文代号，放在中文标题上方
-      const EB = { home: 'TERMINAL', chat: 'COMM LINK', char: 'OPERATOR FILE', set: 'SYSTEM', mem: 'MEMORY BANK', world: 'WORLD BOOK' };
+      const EB = { home: 'TERMINAL', chat: 'COMM LINK', char: 'OPERATOR FILE', set: 'SYSTEM', mem: 'MEMORY BANK', world: 'WORLD BOOK', plugin: 'EXTENSION' };
       const teb = $('topEyebrow');
       if (teb) teb.textContent = EB[name] || 'TERMINAL';
       $('btnBack').hidden = (name === 'home');
@@ -275,7 +275,51 @@
 
       const box = $('msgList');
       box.innerHTML = chat.messages.map((m, i) => msgHtml(m, i, char)).join('');
+      this.renderPluginPanels(chat, char);
       this.scrollBottom(true);
+    },
+
+    /**
+     * 插件钩子 ui.panel：插件可以在聊天页底部挂自己的按钮条 / 小面板。
+     * 每次进聊天页重建一次，无插件时直接移除容器（零开销路径）。
+     *
+     * 约定：插件返回 [{ id, title, html } | null]，html 由插件自己负责转义
+     * （它能读 API Key，本来就不是安全边界，见设置页的提示）。
+     */
+    renderPluginPanels(chat, char) {
+      const host = $('pluginPanels');
+      if (!host) return;
+      host.innerHTML = '';
+      if (!(window.Plugins && Plugins.active && Plugins.collect)) {
+        host.hidden = true;
+        return;
+      }
+      let panels = [];
+      try {
+        panels = Plugins.collect('ui.panel', { chat: chat, char: char }) || [];
+      } catch (e) {
+        if (Plugins.log) Plugins.log('error', 'ui.panel 钩子异常：' + (e && e.message));
+        panels = [];
+      }
+      // collect 返回的是 [{ pluginId, priority, value }] 包装数组，
+      // 插件自己的返回值在 .value 里；value 还可能是一组面板的数组。
+      // 老写法直接拿包装对象当面板用，title/html 全 undefined →
+      // 容器被显示出来但内容全空（真机验收 P0-2）。
+      const flat = [];
+      for (const p of panels) {
+        if (!p) continue;
+        const v = p.value !== undefined ? p.value : p;
+        if (!v) continue;
+        if (Array.isArray(v)) { for (const q of v) if (q) flat.push(q); continue; }
+        flat.push(v);
+      }
+      if (!flat.length) { host.hidden = true; return; }
+      host.hidden = false;
+      host.innerHTML = flat.map((p) => `
+        <div class="plugin-panel" data-plugin-panel="${esc(p.id || '')}">
+          ${p.title ? `<span class="ef-field">${esc(p.title)}</span>` : ''}
+          <div class="pp-body">${p.html || ''}</div>
+        </div>`).join('');
     },
 
     appendMessage(m, char) {
@@ -424,6 +468,9 @@
         } catch (e) {}
         vl.textContent = 'Let Me Go' + (ver ? ' v' + ver : '');
       }
+
+      // 插件摘要（N 个插件 · M 个运行中）
+      this.fillPluginSummary();
 
       // 数据区（1.28）：上次导出时间 + 引用自检结果
       const bi = $('backupInfo');
@@ -623,8 +670,8 @@
     },
     closeSheet() { $('sheet').hidden = true; },
 
-    /**
-     * 危险操作二次确认。
+  /**
+   * 危险操作二次确认。
      *
      * 为什么不用原生 confirm：
      *   1. Android WebView 里 confirm 的样式完全不可控，看起来像网页弹框
@@ -657,6 +704,172 @@
           this.closeSheet();
           // 下一帧再执行，让弹层先收起来，避免回调里改 DOM 和关闭动画抢帧
           requestAnimationFrame(() => { if (o.onOk) o.onOk(); });
+        };
+      });
+    },
+
+    /* ---------------- 插件页 ---------------- */
+    /**
+     * 设置页那一行摘要。只报数，不报错 —— 出错去插件页看日志。
+     * 没插件时也写清楚，别让「读取中…」一直挂着。
+     */
+    fillPluginSummary() {
+      const el = $('pluginSummary');
+      if (!el) return;
+      const P = window.Plugins;
+      if (!P || !P.list) { el.textContent = '插件运行时没加载'; return; }
+      let list = [];
+      try { list = P.list() || []; } catch (e) { list = []; }
+      if (!list.length) { el.textContent = '还没装插件；内置示例会在插件页里出现'; return; }
+      const live = list.filter((p) => p.enabled && p.ready).length;
+      el.textContent = list.length + ' 个插件 · ' + live + ' 个运行中';
+    },
+
+    /**
+     * 插件列表。
+     * 每行一套：编号 + 名称/版本/来源 + 状态行 + 开关。
+     * 点行本体进配置（有 configSchema 才可点），点 × 卸载。
+     */
+    renderPlugins() {
+      const box = $('pluginList');
+      if (!box) return;
+      const P = window.Plugins;
+      if (!P) {
+        box.innerHTML = '<div class="hint">插件功能不可用：没找到插件运行时。</div>';
+        this.renderPluginLog();
+        return;
+      }
+
+      let list = [];
+      try { list = P.list() || []; } catch (e) { list = []; }
+
+      if (!list.length) {
+        box.innerHTML = '<div class="hint">还没有装过插件。下面可以选一个 .zip 包装上，或者从内置示例开始玩。</div>';
+        this.renderPluginLog();
+        return;
+      }
+
+      box.innerHTML = list.map((p, i) => {
+        const no = String(i + 1).padStart(3, '0');
+        // 状态：ready → 运行中；有 enabled 但没 ready → 暂不可用（原因一行字）
+        let stText = '未启用';
+        if (p.state === 'error') stText = '加载失败';
+        else if (p.enabled && p.ready) stText = '运行中';
+        else if (p.enabled && !p.ready) stText = '暂不可用';
+        const stCls = (p.enabled && p.ready) ? 'on' : (p.state === 'error' ? 'err' : '');
+        const reason = (!p.enabled && p.reason && p.reason !== '未启用') ? p.reason
+          : (p.enabled && !p.ready ? p.reason : '');
+        const cat = p.category ? `<span class="ef-field">${esc(p.category.toUpperCase())}</span>` : '';
+        const src = p.source === 'builtin' ? '内置' : '用户';
+        const hasSchema = p.configSchema && Object.keys(p.configSchema).length > 0;
+
+        return `
+        <div class="plug-row${p.enabled ? ' on' : ''}" data-plug="${esc(p.id)}">
+          <span class="mi-no ef-field">No.${no}</span>
+          <div class="pr-main"${hasSchema ? ' data-plug-cfg="1" role="button" tabindex="0"' : ''}>
+            <div class="pr-name">${esc(p.name)}${cat}</div>
+            <div class="pr-sub">
+              <span class="ef-field">v${esc(p.version)}</span>
+              <span>${esc(src)}</span>
+              ${p.enabled ? '' : ''}
+            </div>
+            ${reason ? `<div class="pr-reason">${esc(reason)}</div>` : ''}
+            ${p.description ? `<div class="pr-desc">${esc(p.description)}</div>` : ''}
+          </div>
+          <div class="pr-side">
+            <label class="sw-wrap" aria-label="${p.enabled ? '停用' : '启用'} ${esc(p.name)}">
+              <input type="checkbox" class="sw" data-plug-toggle="1" ${p.enabled ? 'checked' : ''}>
+            </label>
+            <span class="pr-st ${stCls}">${esc(stText)}</span>
+          </div>
+          ${p.source === 'builtin'
+            ? '<button class="x" disabled title="内置插件不能卸载，只能停用">×</button>'
+            : `<button class="x" data-plug-del="1" aria-label="卸载 ${esc(p.name)}">×</button>`}
+        </div>`;
+      }).join('');
+
+      this.renderPluginLog();
+    },
+
+    renderPluginLog() {
+      const box = $('pluginLog');
+      if (!box) return;
+      const P = window.Plugins;
+      if (!P || !P.logs) { box.innerHTML = ''; return; }
+      let logs = [];
+      try { logs = P.logs() || []; } catch (e) { logs = []; }
+      if (!logs.length) {
+        box.innerHTML = '<div class="hint">还没有日志。</div>';
+        return;
+      }
+      box.innerHTML = logs.slice(-40).reverse().map(l => {
+        const t = l.at ? new Date(l.at) : null;
+        const hhmm = t ? String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') : '';
+        // 时间戳与正文之间要有可见分隔：窄体英文后直接接中文会黏成一坨
+        return `<div class="plug-log lv-${esc(l.level)}"><span class="pl-time ef-field">${esc(hhmm)}</span><span class="pl-text">${esc(l.text)}</span></div>`;
+      }).join('');
+    },
+
+    /** 插件配置表单。schema 由 plugin.json 的 configSchema 驱动。 */
+    pluginConfigSheet(desc) {
+      const schema = desc.configSchema || {};
+      const cur = desc.settings || {};
+      const rows = Object.keys(schema).map((key) => {
+        const f = schema[key];
+        const v = cur[key];
+        const label = esc(f.label || key);
+        if (f.type === 'boolean') {
+          return `<label class="switch-row"><span>${label}</span>
+            <input type="checkbox" class="sw" id="pc_${esc(key)}" ${v ? 'checked' : ''}></label>
+            ${f.description ? `<div class="hint">${esc(f.description)}</div>` : ''}`;
+        }
+        if (f.type === 'textarea') {
+          return `<label>${label}<textarea id="pc_${esc(key)}" rows="5">${esc(v == null ? '' : v)}</textarea></label>
+            ${f.description ? `<div class="hint">${esc(f.description)}</div>` : ''}`;
+        }
+        if (f.type === 'select' && Array.isArray(f.options)) {
+          const opts = f.options.map(o =>
+            `<option value="${esc(o.value)}"${String(o.value) === String(v) ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
+          return `<label>${label}<select id="pc_${esc(key)}">${opts}</select></label>
+            ${f.description ? `<div class="hint">${esc(f.description)}</div>` : ''}`;
+        }
+        const type = f.type === 'number' ? 'number' : (f.type === 'password' ? 'password' : 'text');
+        const min = f.min != null ? ` min="${esc(f.min)}"` : '';
+        const max = f.max != null ? ` max="${esc(f.max)}"` : '';
+        const step = f.step != null ? ` step="${esc(f.step)}"` : '';
+        const ph = f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : '';
+        return `<label>${label}<input id="pc_${esc(key)}" type="${type}"${min}${max}${step}${ph} value="${esc(v == null ? '' : v)}"></label>
+          ${f.description ? `<div class="hint">${esc(f.description)}</div>` : ''}`;
+      }).join('');
+
+      this.sheet(`
+        <h4><span class="ef-eyebrow">CONFIG / ${esc(desc.id.toUpperCase())}</span>${esc(desc.name)}</h4>
+        ${rows || '<div class="hint">这个插件没有可配置项。</div>'}
+        <button class="btn-p" id="plugCfgOk" style="margin-top:12px">保存</button>
+      `, () => {
+        const ok = $('plugCfgOk');
+        if (!ok) return;
+        ok.onclick = () => {
+          const patch = {};
+          for (const key of Object.keys(schema)) {
+            const el = $('pc_' + key);
+            if (!el) continue;
+            const f = schema[key];
+            if (f.type === 'boolean') patch[key] = !!el.checked;
+            else if (f.type === 'number') patch[key] = el.value === '' ? null : Number(el.value);
+            else patch[key] = el.value;
+          }
+          // 保存失败必须说出来，并且**不关弹层** —— 关掉的话用户以为存上了，
+          // 下次进来发现还是旧值，也看不到任何原因。
+          try {
+            Plugins.setConfig(desc.id, patch);
+          } catch (e) {
+            this.toast('保存失败：' + ((e && e.message) || e), 4000);
+            return;
+          }
+          this.closeSheet();
+          this.renderPlugins();
+          this.toast('已保存');
         };
       });
     },

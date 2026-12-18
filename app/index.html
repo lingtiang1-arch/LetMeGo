@@ -5,10 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#F4F4F2">
 <!-- CSP：页面只从自身来源加载资源；图片只收本包和 data:（头像就是 data:image）。
-     script 只允许 'self'（主题脚本已挪到 js/theme.js），这样属性注入拼出来的
-     onerror= / onclick= 不会被当代码执行。style 还要 'unsafe-inline'，因为很多行内
-     style="--i:N" 是渲染时拼的。connect-src 保持 *：本地版允许用户填任意接口地址。 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src *; object-src 'none'; base-uri 'none'">
+     script 源仍然只允许 'self'（主题脚本已挪到 js/theme.js），所以属性注入拼出来的
+     onerror= / onclick= 依然不会被执行。但插件是用户自己导入的本地 JS，运行时要靠
+     new Function 求值（file:///android_asset/www 下没法直接 import 模块），因此这里
+     必须放开 'unsafe-eval'——这一点是知情取舍，写进了插件页的危险提示里。
+     style 还要 'unsafe-inline'，因为很多行内 style="--i:N" 是渲染时拼的。
+     connect-src 保持 *：本地版允许用户填任意接口地址。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src *; object-src 'none'; base-uri 'none'">
 <title>Let Me Go │ AI 角色聊天</title>
 <script src="js/theme.js"></script>
 <link rel="stylesheet" href="css/style.css">
@@ -109,6 +112,8 @@
   <div id="msgList" class="msgs"></div>
   <!-- 打字指示：分段进度块（不用圆点 / 转圈） -->
   <div id="typing" class="typing" hidden aria-label="正在输入"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+  <!-- 插件钩子 ui.panel 挂载点：没有插件时整个 hidden，不占布局 -->
+  <div id="pluginPanels" hidden></div>
   <div id="composer">
     <button class="icon-mini" id="btnRegen" title="重新生成" aria-label="重新生成">↻</button>
     <textarea id="input" rows="1" placeholder="说点什么…"></textarea>
@@ -229,6 +234,10 @@
     <div id="testResult" class="hint"></div>
     <div class="row"><button class="btn-p" id="btnSaveSet">保存</button></div>
 
+    <h3><span class="ef-eyebrow">EXTENSION</span>插件</h3>
+    <div class="hint" id="pluginSummary">读取中…</div>
+    <button class="btn-s" id="btnPlugins" type="button">插件管理</button>
+
     <h3><span class="ef-eyebrow">ABOUT</span>关于</h3>
     <div class="version ef-field" id="versionLine">Let Me Go</div>
 
@@ -237,6 +246,31 @@
     <button class="btn-s" id="btnExportNow" type="button">导出全部数据</button>
     <div class="hint" id="selfCheckInfo">读取中…</div>
     <div class="hint">这个 App 的数据只在这台手机上；卸载、清数据、换机都会丢，定期导出。</div>
+  </div>
+</main>
+
+<!-- ============ 插件页 ============ -->
+<main id="screen-plugin" class="screen">
+  <div class="scroll">
+    <h3><span class="ef-eyebrow">EXTENSION</span>已安装</h3>
+    <div class="hint">插件可以改提示词、改请求、改流式输出，也会在聊天页挂自己的面板。开关立即生效。</div>
+    <div id="pluginList"></div>
+
+    <h3><span class="ef-eyebrow">INSTALL</span>安装插件包</h3>
+    <button class="btn-s" id="btnPlugInstall" type="button">选择 .zip 插件包</button>
+    <div class="hint">只支持 <b>stored（不压缩）</b> 的 zip，包里要有 <code>plugin.json</code> 和 <code>index.js</code>，两者放在同一层。</div>
+    <input type="file" id="filePluginZip" accept=".zip" hidden>
+
+    <h3><span class="ef-eyebrow">LOG</span>运行日志</h3>
+    <div id="pluginLog"></div>
+    <button class="btn-s" id="btnPlugClearLog" type="button">清空日志</button>
+
+    <h3><span class="ef-eyebrow">CAUTION</span>安全须知</h3>
+    <div class="plugin-warn">
+      <div class="pw-t">插件不是沙箱</div>
+      <div class="pw-body">插件是这台手机上的普通 JavaScript，运行在页面里，<b>能读到本地存的 API Key 和全部聊天记录</b>，也能往外发请求。只装你自己看得懂来源的插件。</div>
+      <div class="pw-body">为了能执行插件代码，本应用的页面安全策略开放了 <code>unsafe-eval</code>。这是明知代价后的取舍，不是疏漏。</div>
+    </div>
   </div>
 </main>
 
@@ -276,6 +310,7 @@
 <script src="js/net.js"></script>
 <script src="js/remote.js"></script>
 <script src="js/cards.js"></script>
+<script src="js/plugin.js"></script>
 <script src="js/engine.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/app.js"></script>

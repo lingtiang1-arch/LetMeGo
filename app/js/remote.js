@@ -68,9 +68,21 @@
   /**
    * 首次启动时把默认地址写进设置。
    * 用户后来改过的话不覆盖（除非锁定了）。
+   *
+   * 本地版这里必须**反着做**：老数据（旧版本、导入的备份）里可能残留
+   * settings.serverUrl，一旦被读到，isEnabled() 就会把本地版当成云版 ——
+   * 表现就是「明明装的本地版，却连上了别人的服务器、还不让填 Key」。
+   * 所以本地版启动时把残留地址清掉。
    */
   function ensureServer() {
     const s = Store.settings;
+    if (!isCloud()) {
+      if (s.serverUrl) {
+        delete s.serverUrl;
+        Store.saveNow();
+      }
+      return;
+    }
     const def = defaultServer();
     if (!def) return;
     if (serverLocked()) {
@@ -88,10 +100,13 @@
     }
   }
 
-  /** 云版强制走远程；本地版只看有没有填服务器地址 */
+  /**
+   * 云版强制走远程；本地版**永远不走服务器**，只用用户自己填的 Key。
+   * 早先写的是 `if (isCloud()) return true; return !!serverBase();`
+   * —— 本地版只要数据里残留 serverUrl 就变云版，属于最坑的一种「默认连我的服务器」。
+   */
   function isEnabled() {
-    if (isCloud()) return true;
-    return !!serverBase();
+    return isCloud();
   }
 
   /* ---------------- 配置缓存 ---------------- */
@@ -111,6 +126,8 @@
   }
 
   function serverBase() {
+    // 本地版即便数据里有 serverUrl 也不认：防止旧数据/导入备份把它顶成云版
+    if (!isCloud()) return '';
     const s = Store.settings;
     let u = (s.serverUrl || '').trim().replace(/\/+$/, '');
     return u;

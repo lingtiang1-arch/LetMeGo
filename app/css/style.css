@@ -657,6 +657,193 @@ input[type=range]:focus-visible::-webkit-slider-thumb{
 [data-world] .x{width:36px}
 
 /* ============================================================
+   插件页
+   ============================================================ */
+/* 插件卡片：和记忆/世界书同一套编号记录行。
+   三栏：No.编号 | 主体（名称/版本/来源） | 右侧（开关+状态 + ×） */
+.plug-row{
+  display:flex;gap:12px;align-items:flex-start;
+  padding:12px 10px 12px 14px;margin-bottom:-1px;
+  background:var(--ef-panel);
+  border:var(--ef-hairline) solid var(--ef-rule);
+}
+.plug-row.on{border-left-width:2px;border-left-color:var(--ef-signal)}
+.plug-row .mi-no{
+  flex:0 0 auto;min-width:44px;padding-top:2px;
+  font-size:var(--ef-t-field);letter-spacing:.08em;color:var(--ef-ink-2);
+}
+.plug-row .pr-main{
+  flex:1;min-width:0;padding-right:4px;
+}
+.plug-row .pr-main[role="button"]:active{opacity:.6}
+
+/* 名称行：中文名 + 右侧大写分类标签，之间留 10px，别贴在一起 */
+.plug-row .pr-name{
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:10px;
+  font-size:15px;font-weight:var(--ef-w-label);line-height:1.4;
+  word-break:break-word;
+}
+.plug-row .pr-name .ef-field{
+  flex:0 0 auto;color:var(--ef-ink-2);
+}
+
+/* 版本 / 来源：等宽小字，两个之间用 · 分隔 */
+.plug-row .pr-sub{
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;
+  margin-top:5px;font-size:11.5px;letter-spacing:.04em;color:var(--ef-ink-2);
+}
+.plug-row .pr-sub > span + span::before{
+  content:'·';margin-right:8px;color:var(--ef-rule);
+}
+
+.plug-row .pr-desc{
+  margin:6px 0 0;font-size:13px;line-height:1.6;color:var(--ef-ink-2);
+  word-break:break-word;
+}
+.plug-row .pr-reason{
+  margin:8px 0 0;padding:7px 9px;font-size:12.5px;line-height:1.55;
+  color:var(--ef-ink);background:var(--ef-chip);word-break:break-word;
+}
+
+/* 右侧：状态徽标竖排在开关下面，固定宽度，别让中文名挤它 */
+.plug-row .pr-side{
+  flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-end;gap:6px;
+  padding-top:1px;
+}
+.plug-row .pr-st{
+  padding:2px 7px;white-space:nowrap;
+  font-size:11px;letter-spacing:.08em;font-weight:var(--ef-w-label);
+  border:var(--ef-hairline) solid var(--ef-rule);color:var(--ef-ink-2);
+}
+.plug-row .pr-st.on{background:var(--ef-signal);color:var(--ef-on-signal);border-color:var(--ef-signal)}
+.plug-row .pr-st.err{color:var(--ef-danger);border-color:var(--ef-danger)}
+
+/* 卸载 ×：44 触控区，跟卡片顶对齐，不再单独成行 */
+.plug-row .x{
+  flex:0 0 auto;width:44px;height:44px;margin-top:-6px;
+  display:flex;align-items:center;justify-content:center;
+  color:var(--ef-ink-2);font-size:18px;line-height:1;
+}
+.plug-row .x:active{color:var(--ef-danger)}
+/* 内置插件不可卸载：置灰，但仍占位保持三段对齐 */
+.plug-row .x:disabled{opacity:.22;cursor:default}
+.plug-row .x:disabled:active{color:var(--ef-ink-2)}
+
+/* 日志：时间戳与内容用固定内边距隔开，不再「18:56hello-panel」 */
+.plug-log{
+  display:flex;gap:10px;align-items:baseline;
+  padding:3px 0;
+  font-family:var(--ef-font-mono);
+  font-size:11.5px;line-height:1.7;color:var(--ef-ink-2);
+  word-break:break-word;
+}
+.plug-log .ef-field{
+  flex:0 0 auto;min-width:42px;color:var(--ef-ink-2);
+}
+.plug-log.lv-error{color:var(--ef-danger)}
+.plug-log.lv-warn{color:var(--ef-ink)}
+#pluginLog{
+  max-height:240px;overflow:auto;
+  padding:8px 10px;
+  background:var(--ef-panel);
+  border:var(--ef-hairline) solid var(--ef-rule);
+}
+#pluginLog .hint{margin:0}
+
+/* 插件卡片：编号记录行，和记忆/世界书同一套语言 */
+.pl-item{
+  padding:12px 12px 12px 14px;margin-bottom:-1px;
+  background:var(--ef-panel);
+  border:var(--ef-hairline) solid var(--ef-rule);
+}
+.pl-item.off .pl-name{color:var(--ef-ink-2)}
+.pl-head{display:flex;align-items:baseline;gap:10px}
+.pl-no{
+  flex:0 0 auto;min-width:44px;
+  font-size:var(--ef-t-field);letter-spacing:.08em;color:var(--ef-ink-2);
+}
+.pl-name{flex:1;min-width:0;font-size:15px;font-weight:var(--ef-w-label);word-break:break-word}
+.pl-ver{
+  flex:0 0 auto;font-size:11.5px;letter-spacing:.06em;color:var(--ef-ink-2);
+}
+/* 状态徽标：淡底细框，语义靠字，不靠颜色 */
+.pl-state{
+  flex:0 0 auto;padding:2px 7px;
+  font-size:11px;letter-spacing:.08em;font-weight:var(--ef-w-label);
+  border:var(--ef-hairline) solid var(--ef-rule);
+  color:var(--ef-ink-2);
+}
+.pl-state.ok{background:var(--ef-signal);color:var(--ef-on-signal);border-color:var(--ef-signal)}
+.pl-state.err{color:var(--ef-danger);border-color:var(--ef-danger)}
+.pl-desc{margin:6px 0 0;font-size:13px;line-height:1.6;color:var(--ef-ink-2);word-break:break-word}
+.pl-meta{margin:6px 0 0;font-size:11.5px;letter-spacing:.04em;color:var(--ef-ink-2)}
+.pl-reason{
+  margin:8px 0 0;padding:7px 9px;font-size:12.5px;line-height:1.55;
+  color:var(--ef-ink);background:var(--ef-chip);word-break:break-word;
+}
+.pl-reason.bad{color:var(--ef-danger)}
+.pl-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.pl-acts .btn-s{margin:0}
+
+/* 插件配置表单：跟在卡片里，缩进一格，和上面一条用细线分开 */
+.pl-cfg{margin-top:12px;padding-top:12px;border-top:var(--ef-hairline) solid var(--ef-rule)}
+.pl-cfg label{display:block;margin-bottom:10px}
+
+/* 日志 */
+.pl-logs{
+  max-height:240px;overflow:auto;
+  padding:8px 10px;
+  background:var(--ef-panel);
+  border:var(--ef-hairline) solid var(--ef-rule);
+}
+.pl-log-line{
+  font-family:var(--ef-font-mono);
+  font-size:11.5px;line-height:1.7;color:var(--ef-ink-2);
+  word-break:break-word;
+}
+.pl-log-line.err{color:var(--ef-danger)}
+.pl-log-line.warn{color:var(--ef-ink)}
+.pl-logs .hint{margin:0}
+
+/* 危险提示：黄块，不靠红（红只留给删除） */
+.plugin-warn{
+  padding:12px 14px;
+  background:var(--ef-signal);color:var(--ef-on-signal);
+}
+.plugin-warn .pw-t{
+  font-size:14px;font-weight:var(--ef-w-heading);letter-spacing:.02em;
+}
+.plugin-warn .pw-body{
+  margin-top:6px;font-size:13px;line-height:1.65;
+}
+.plugin-warn .pw-body + .pw-body{margin-top:8px}
+.plugin-warn code{
+  font-family:var(--ef-font-mono);font-size:12px;
+  padding:0 3px;background:rgba(0,0,0,.12);
+}
+
+/* 聊天页底部的插件面板容器：空的时候整块不占位 */
+#pluginPanels{padding:0 14px}
+#pluginPanels[hidden]{display:none}
+.plugin-panel{
+  margin:8px 0 0;padding:10px 12px;
+  background:var(--ef-panel);
+  border:var(--ef-hairline) solid var(--ef-rule);
+  border-left-width:2px;border-left-color:var(--ef-signal);
+}
+.plugin-panel .ef-field{
+  display:block;margin-bottom:4px;
+  font-size:11px;letter-spacing:.14em;color:var(--ef-ink-2);
+}
+.plugin-panel .pp-body{font-size:13.5px;line-height:1.65;color:var(--ef-ink)}
+
+/* 设置页里 code 的通用样式（安装说明里用到） */
+.hint code{
+  font-family:var(--ef-font-mono);font-size:11.5px;
+  padding:0 3px;background:var(--ef-chip);color:var(--ef-ink);
+}
+
+/* ============================================================
    悬浮按钮：黄色方块 + 切角
    ============================================================ */
 #fab{

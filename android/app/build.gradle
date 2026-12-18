@@ -30,8 +30,8 @@ android {
         applicationId "com.whale.aitavern"
         minSdk 24
         targetSdk 35
-        versionCode 28
-        versionName "1.28"
+        versionCode 31
+        versionName "1.31"
     }
 
     /**
@@ -67,6 +67,13 @@ android {
     signingConfigs {
         if (hasKeystore) {
             release {
+                storeFile keystoreFile
+                storePassword ksPass
+                keyAlias kAlias
+                keyPassword kPass
+            }
+            // 仅本机测试用：调试包也用仓库里这份 debug key，避开 ~/.android 写权限问题
+            debug {
                 storeFile keystoreFile
                 storePassword ksPass
                 keyAlias kAlias
